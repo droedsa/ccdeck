@@ -20,6 +20,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sysinfo = { version = "0.40.3", default-features = false, features = ["system"] }
 tauri = { version = "2.12.5", features = ["tray-icon"] }
+tauri-plugin-dialog = "2.8.4"
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-updater = "2.14.1"
 trash = "5.3.0"

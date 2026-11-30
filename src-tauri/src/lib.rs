@@ -424,6 +424,54 @@ fn new_session(state: State<AppState>, cwd: String, account_id: Option<String>, 
     Ok(acc.name)
 }
 
+/// Домашняя папка — для чата «без проекта» и как стартовая папка для новых проектов.
+#[tauri::command]
+fn home_dir() -> String {
+    accounts::home().to_string_lossy().to_string()
+}
+
+/// Системное окно выбора папки (None — отменили).
+#[tauri::command]
+async fn pick_folder(app: AppHandle, start: Option<String>) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let mut d = app.dialog().file().set_title("Выберите папку");
+    if let Some(s) = start.filter(|s| Path::new(s).is_dir()) {
+        d = d.set_directory(s);
+    }
+    tauri::async_runtime::spawn_blocking(move || d.blocking_pick_folder())
+        .await
+        .ok()
+        .flatten()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+/// Создать папку нового проекта `parent/name`. Возвращает её путь.
+#[tauri::command]
+fn create_project(parent: String, name: String) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Укажите название проекта".into());
+    }
+    if name == "." || name == ".." || name.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
+        return Err("В названии нельзя использовать символы / \\ : * ? \" < > |".into());
+    }
+    let parent = PathBuf::from(parent.trim());
+    if !parent.is_dir() {
+        return Err(format!("Папка не найдена: {}", parent.display()));
+    }
+    let dir = parent.join(name);
+    if dir.exists() {
+        let empty = dir.is_dir() && std::fs::read_dir(&dir).map(|mut r| r.next().is_none()).unwrap_or(false);
+        if !empty {
+            return Err(format!("Папка «{name}» уже есть и не пустая. Выберите другое название или откройте её как существующую."));
+        }
+    } else {
+        std::fs::create_dir(&dir).map_err(|e| format!("Не удалось создать папку: {e}"))?;
+    }
+    Ok(dir.to_string_lossy().to_string())
+}
+
 // ------------------------------------------------------------------ VS Code
 
 #[derive(Serialize)]
@@ -739,6 +787,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             get_accounts,
@@ -769,6 +818,9 @@ pub fn run() {
             claude_status,
             install_claude,
             refresh_usage,
+            home_dir,
+            pick_folder,
+            create_project,
         ])
         .setup(|app| {
             // если обёртка уже подключена — держим её копию актуальной версии

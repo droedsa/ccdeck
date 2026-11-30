@@ -408,3 +408,25 @@ button { transition-property: background-color, border-color, color, box-shadow,
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ================================================================ новый чат */
+.acc-chat { font-size: 12px; min-height: 24px; padding: 1px 8px; }
+.picks { display: flex; gap: 6px; flex-wrap: wrap; }
+.pick {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; padding: 4px 10px;
+  border: 1px solid var(--line-strong); background: var(--bg);
+}
+.pick .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.pick .pct { color: var(--muted); font-size: 12px; }
+.pick .pct.hot { color: var(--warn); font-weight: 600; }
+.pick[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--c) 70%, var(--line-strong));
+  background: color-mix(in srgb, var(--c) 14%, var(--panel)); font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 70%, transparent);
+}
+.wide-segs { display: flex; }
+.wide-segs .seg { flex: 1; }
+.path-row { display: flex; gap: 6px; }
+.path-row input { flex: 1; min-width: 0; }
+#nc-note:empty { display: none; }
+#nc-open-wrap[hidden] { display: none; }

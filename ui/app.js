@@ -281,11 +281,13 @@ function showHelp() {
        <li>Справа у каждого чата — метка <span class="chip-demo" style="--c:${d?.color}"><span class="dot"></span>${esc(d?.name || "")} · основной ▾</span>.
            В ней видно аккаунт и откуда он взялся. Нажмите на метку, чтобы сменить аккаунт чата или всего проекта.</li>
        <li><b>«Открыть»</b> запускает чат в VS Code под этим аккаунтом. <b>«VS Code ▸»</b> у проекта слева открывает весь проект.</li>
+       <li><b>«+ Новый чат»</b> вверху (или «+ Чат» у аккаунта) — новый чат под выбранным аккаунтом: без проекта, в существующей папке или в новом проекте (CC Deck создаст папку).</li>
        <li><b>Упёрлись в лимит?</b> CC Deck сам предложит другой аккаунт. Уже открытую вкладку чата закройте — она работает под прежним аккаунтом.</li>
      </ol>
      <p style="margin-bottom:2px"><b>Клавиши</b></p>
      <div class="keys">
        <kbd>/</kbd><span>поиск</span>
+       <kbd>N</kbd><span>новый чат или новый проект</span>
        <kbd>↑ ↓</kbd><span>выбрать чат (или <kbd>j</kbd> <kbd>k</kbd>)</span>
        <kbd>Enter</kbd><span>открыть в VS Code</span>
        <kbd>Shift+Enter</kbd><span>открыть в терминале</span>
@@ -383,6 +385,7 @@ function renderAccounts() {
       <div class="acc-head">
         <span class="acc-name">${esc(a.name)}</span>
         ${live ? `<button class="live-btn ${st.accFilter === a.id ? "on" : ""}" data-livefilter="${a.id}" title="Показать чаты, открытые сейчас под «${esc(a.name)}»"><span class="pulse">●</span> ${live} открыто</button>` : ""}
+        ${a.logged_in ? `<button class="acc-chat" data-newchat="${a.id}" title="Новый чат под «${esc(a.name)}»">+ Чат</button>` : ""}
         <button class="icon-btn" data-edit="${a.id}" title="Настроить аккаунт" aria-label="Настроить аккаунт «${esc(a.name)}»">✎</button>
       </div>
       <div class="acc-sub" title="${esc(a.dir)}">${a.email ? esc(a.email) : a.logged_in ? "Вход выполнен" : "Нет входа"}${a.verified
@@ -401,6 +404,7 @@ $("#accounts").addEventListener("click", async (e) => {
   if (!b) return;
   if (b.dataset.usage) await refreshUsage(b.dataset.usage);
   else if (b.dataset.login) await loginFlow(b.dataset.login);
+  else if (b.dataset.newchat) newChatDialog({ accId: b.dataset.newchat });
   else if (b.dataset.repair) {
     const rep = await call("repair_account", { id: b.dataset.repair });
     showReport("Общие чаты подключены", rep);
@@ -775,14 +779,192 @@ async function openTerminal(s) {
   toast(`Чат открыт в терминале под «${acc.name}»`);
 }
 
-async function newChat(path, where) {
-  if (where === "editor" && !(await ensureConnected())) return;
-  const acc = await preflight(null, path);
-  if (!acc) return;
-  if (where === "editor") await call("open_chat", { folder: path, sessionId: null });
-  else await call("new_session", { cwd: path, accountId: acc.id, continueLast: false });
-  toast(`Новый чат под «${acc.name}»`);
+/* ================================================================== новый чат / проект */
+let homeDir = "";
+invoke("home_dir").then((h) => (homeDir = h)).catch(() => {});
+
+/** Папка, в которой обычно лежат проекты: последняя выбранная или родитель самого свежего проекта. */
+function projectsParent() {
+  const saved = store.get("ccdeck-projects-parent");
+  if (saved) return saved;
+  const p = projectsOf(st.sessions).find((x) => x.exists && normPath(x.cwd) !== normPath(homeDir));
+  if (!p) return homeDir;
+  const s = p.cwd.replace(/[\\/]+$/, "");
+  const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
+  return i > 0 ? s.slice(0, i) : homeDir;
 }
+
+/**
+ * Окно «Новый чат»: аккаунт + где (без проекта / папка / новый проект) + где открыть.
+ * opts.accId — выбранный аккаунт, opts.folder — папка проекта.
+ */
+function newChatDialog(opts = {}) {
+  const logged = st.accounts.filter((a) => a.logged_in);
+  if (!logged.length) return toast("Сначала войдите хотя бы в один аккаунт", true);
+  const ed = hasEditor();
+  const s = {
+    acc: (accById(opts.accId)?.logged_in && opts.accId) || (opts.folder && projectAccount(opts.folder).acc.id) || defAcc()?.id,
+    where: opts.folder ? "folder" : store.get("ccdeck-new-where") || "none",
+    folder: opts.folder || "",
+    name: "",
+    parent: projectsParent(),
+    open: (ed && store.get("ccdeck-new-open")) || (ed ? "editor" : "term"),
+  };
+  if (!logged.some((a) => a.id === s.acc)) s.acc = logged[0].id;
+  const recent = projectsOf(st.sessions).filter((p) => p.exists).slice(0, 30);
+
+  modal(`<h3>Новый чат</h3>
+    <label>Аккаунт</label><div class="picks" id="nc-acc"></div>
+    <label>Где</label>
+    <div class="segs wide-segs" role="group" aria-label="Где начать чат">
+      <button class="seg" data-where="none">Без проекта</button>
+      <button class="seg" data-where="folder">В проекте</button>
+      <button class="seg" data-where="new">Новый проект</button>
+    </div>
+    <div id="nc-where"></div>
+    <div id="nc-open-wrap"><label>Открыть</label>
+      <div class="segs" role="group" aria-label="Где открыть">
+        ${ed ? `<button class="seg" data-open="editor">В VS Code</button>` : ""}
+        <button class="seg" data-open="term">В терминале</button>
+      </div></div>
+    <p class="small" id="nc-note"></p>
+    <div class="buttons"><button data-x>Отмена</button><button data-ok class="primary">Начать чат</button></div>`,
+  (card, close) => {
+    const q = (sel) => card.querySelector(sel);
+    const readInputs = () => {
+      if (q("#nc-folder")) s.folder = q("#nc-folder").value.trim();
+      if (q("#nc-name")) s.name = q("#nc-name").value;
+      if (q("#nc-parent")) s.parent = q("#nc-parent").value.trim();
+    };
+    const sep = st.windows ? "\\" : "/";
+    const newPath = () => s.parent.replace(/[\\/]+$/, "") + sep + s.name.trim();
+
+    const renderAcc = () => {
+      q("#nc-acc").innerHTML = st.accounts.map((a) => {
+        const peak = usagePeak(a);
+        const hot = peak != null && peak >= LIMIT_WARN;
+        return `<button class="pick" style="--c:${a.color}" data-acc="${a.id}" aria-pressed="${a.id === s.acc}" ${a.logged_in ? "" : "disabled title=\"Нет входа\""}>
+          <span class="dot"></span>${esc(a.name)}${peak != null ? `<span class="pct ${hot ? "hot" : ""}">${Math.round(peak)}%</span>` : ""}</button>`;
+      }).join("");
+    };
+    const renderWhere = () => {
+      card.querySelectorAll("[data-where]").forEach((b) => {
+        b.classList.toggle("on", b.dataset.where === s.where);
+        b.setAttribute("aria-pressed", b.dataset.where === s.where);
+      });
+      const box = q("#nc-where");
+      if (s.where === "none") {
+        box.innerHTML = `<p class="small">Обычный чат в домашней папке — для вопросов, не связанных с проектом. Открывается в терминале.</p>`;
+      } else if (s.where === "folder") {
+        box.innerHTML = `<label for="nc-folder">Папка проекта</label>
+          <div class="path-row"><input type="text" id="nc-folder" list="nc-recent" value="${esc(s.folder)}" placeholder="Путь к папке" autocomplete="off">
+          <button data-pick="folder">Выбрать…</button></div>
+          <datalist id="nc-recent">${recent.map((p) => `<option value="${esc(p.cwd)}">`).join("")}</datalist>`;
+      } else {
+        box.innerHTML = `<label for="nc-name">Название проекта</label>
+          <input type="text" id="nc-name" value="${esc(s.name)}" placeholder="my-project" autocomplete="off">
+          <label for="nc-parent">Где создать папку</label>
+          <div class="path-row"><input type="text" id="nc-parent" value="${esc(s.parent)}" autocomplete="off">
+          <button data-pick="parent">Выбрать…</button></div>`;
+      }
+      q("#nc-open-wrap").hidden = s.where === "none";
+      box.querySelectorAll("input").forEach((i) => (i.oninput = () => { readInputs(); renderNote(); }));
+      renderNote();
+    };
+    const renderOpen = () => card.querySelectorAll("[data-open]").forEach((b) => {
+      b.classList.toggle("on", b.dataset.open === s.open);
+      b.setAttribute("aria-pressed", b.dataset.open === s.open);
+    });
+    const renderNote = () => {
+      const acc = accById(s.acc);
+      const peak = usagePeak(acc);
+      let t = "";
+      if (peak != null && peak >= LIMIT_OFFER) t += `У «${esc(acc.name)}» израсходовано ${Math.round(peak)}% лимита. `;
+      if (s.where === "new" && s.name.trim()) t += `Будет создана папка <code>${esc(newPath())}</code>. `;
+      if (s.where === "folder" && s.folder && s.open === "editor") {
+        const pa = projectAccount(s.folder).acc;
+        if (pa.id !== s.acc) t += `Проект запомнит «${esc(acc.name)}» (сейчас «${esc(pa.name)}») — VS Code открывает чаты под аккаунтом проекта.`;
+      }
+      if (s.where === "new" && s.open === "editor" || s.where === "folder" && s.open === "editor") {
+        if (!connected()) t += " VS Code ещё не настроен — CC Deck предложит настроить.";
+      }
+      q("#nc-note").innerHTML = t;
+    };
+
+    renderAcc(); renderWhere(); renderOpen();
+
+    card.addEventListener("click", async (e) => {
+      const b = e.target.closest("button");
+      if (!b || b.disabled) return;
+      if (b.dataset.acc) { s.acc = b.dataset.acc; renderAcc(); renderNote(); }
+      else if (b.dataset.where) { readInputs(); s.where = b.dataset.where; renderWhere(); (q("#nc-folder") || q("#nc-name"))?.focus(); }
+      else if (b.dataset.open) { s.open = b.dataset.open; renderOpen(); renderNote(); }
+      else if (b.dataset.pick) {
+        readInputs();
+        const key = b.dataset.pick;
+        const start = (key === "folder" ? s.folder : s.parent) || projectsParent();
+        const p = await invoke("pick_folder", { start }).catch((err) => { toast(String(err), true); return null; });
+        if (!p) return;
+        s[key] = p;
+        renderWhere();
+      }
+    });
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); q("[data-ok]").click(); }
+    });
+    q("[data-x]").onclick = close;
+    q("[data-ok]").onclick = async () => {
+      readInputs();
+      const ok = q("[data-ok]");
+      ok.disabled = true;
+      try {
+        if (await startNewChat(s, close)) {
+          store.set("ccdeck-new-where", s.where === "new" ? "folder" : s.where);
+          if (s.where !== "none") store.set("ccdeck-new-open", s.open);
+        }
+      } catch { /* сообщение уже показано */ }
+      ok.disabled = false;
+    };
+  });
+}
+
+/** Запустить чат по выбору из окна. true — запущен (окно закрыто). */
+async function startNewChat(s, close) {
+  const acc = accById(s.acc);
+  if (s.where === "none") {
+    close();
+    await call("new_session", { cwd: homeDir, accountId: acc.id, continueLast: false });
+    toast(`Новый чат под «${acc.name}» открыт в терминале`);
+    return true;
+  }
+  let path;
+  if (s.where === "folder") {
+    if (!s.folder) { toast("Укажите папку проекта", true); return false; }
+    path = s.folder;
+  } else {
+    if (!s.name.trim()) { toast("Укажите название проекта", true); return false; }
+    path = await call("create_project", { parent: s.parent, name: s.name });
+    store.set("ccdeck-projects-parent", s.parent);
+  }
+  close();
+  // новому проекту всегда запоминаем аккаунт; существующему — только когда открываем в VS Code
+  // (VS Code берёт аккаунт по проекту, терминалу аккаунт передаётся напрямую)
+  const bind = s.where === "new" ? !projectAccount(path).bound || projectAccount(path).acc.id !== acc.id
+    : s.open === "editor" && projectAccount(path).acc.id !== acc.id;
+  if (bind) await setProjectAccount(path, acc.id);
+  const name = baseName(path);
+  if (s.open === "editor") {
+    if (!(await ensureConnected())) return true;
+    await call("open_chat", { folder: path, sessionId: null });
+    toast(`${s.where === "new" ? `Проект «${name}» создан. ` : ""}Открываю новый чат в VS Code под «${acc.name}»`);
+  } else {
+    await call("new_session", { cwd: path, accountId: acc.id, continueLast: false });
+    toast(`${s.where === "new" ? `Проект «${name}» создан. ` : ""}Новый чат в «${name}» под «${acc.name}» открыт в терминале`);
+  }
+  return true;
+}
+
+$("#new-chat").onclick = () => newChatDialog(st.project ? { folder: st.project } : {});
 
 /** «VS Code ▸» у проекта: выбрать аккаунт (проект его запомнит) и открыть папку. */
 function openProjectMenu(path, x, y) {
@@ -881,7 +1063,7 @@ function renderProjectBar() {
       ${chip(acc, bound ? "project" : "default", "data-projchip")}
       <span class="spacer"></span>
       ${ed ? `<button class="primary" data-openproj>Открыть проект в VS Code</button>` : ""}
-      <button data-newmenu aria-haspopup="menu">Новый чат ▾</button>
+      <button data-newmenu>Новый чат…</button>
     </div>`;
 }
 
@@ -893,11 +1075,7 @@ $("#project-bar").addEventListener("click", (e) => {
   else if (b.dataset.open != null) call("reveal", { path: st.project });
   else if (b.dataset.projchip != null) projectAccountMenu(st.project, r.left, r.bottom + 4);
   else if (b.dataset.openproj != null) openProject(st.project, projectAccount(st.project).acc.id);
-  else if (b.dataset.newmenu != null) {
-    const path = st.project;
-    openMenu(`${hasEditor() ? `<button role="menuitem" data-w="editor">В VS Code</button>` : ""}
-              <button role="menuitem" data-w="term">В терминале</button>`, r.left, r.bottom + 4, (x) => newChat(path, x.dataset.w));
-  }
+  else if (b.dataset.newmenu != null) newChatDialog({ folder: st.project });
 });
 
 /* ================================================================== фильтры и список чатов */
@@ -1195,6 +1373,7 @@ document.addEventListener("keydown", (e) => {
   }
   const inProj = document.activeElement.closest?.("#projects");
   if (e.key === "/" && !inInput) { e.preventDefault(); $("#q").focus(); $("#q").select(); }
+  else if ((e.key === "n" || e.key === "т") && !inInput && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); $("#new-chat").click(); }
   else if (e.key === "F5") { e.preventDefault(); refreshEverything(); }
   else if (e.key === "Escape") {
     if (inInput && $("#q").value) { $("#q").value = ""; st.q = ""; clearDeep(); }
