@@ -731,10 +731,39 @@ function projectAccountMenu(path, x, y) {
 }
 
 function chip(acc, source, attrs) {
-  const label = SOURCE_LABEL[source] || "";
-  const why = source ? `Откроется под «${acc?.name}» — ${SOURCE_WHY[source]}. Нажмите, чтобы сменить.` : "Нажмите, чтобы сменить";
-  return `<button class="chip ${source === "chat" ? "own" : ""}" style="--c:${acc?.color}" ${attrs} title="${esc(why)}" aria-label="${esc(why)}" aria-haspopup="menu">
-    <span class="dot"></span>${esc(acc?.name || "")}${label ? `<span class="src">· ${label}</span>` : ""}<span class="caret">▾</span></button>`;
+  const label = source === "default" ? "" : SOURCE_LABEL[source] || "";
+  const peak = usagePeak(acc);
+  const low = peak != null && peak >= LIMIT_WARN;
+  const limit = low ? (peak >= 100 ? " Лимит аккаунта исчерпан." : ` У аккаунта осталось ${Math.max(0, 100 - Math.round(peak))}% лимита.`) : "";
+  const why = source ? `Откроется под «${acc?.name}» — ${SOURCE_WHY[source]}.${limit} Нажмите, чтобы сменить.` : "Нажмите, чтобы сменить";
+  return `<button class="chip ${source === "chat" ? "own" : ""} ${source === "default" ? "def" : ""} ${low ? "low" : ""}" style="--c:${acc?.color}" ${attrs} title="${esc(why)}" aria-label="${esc(why)}" aria-haspopup="menu">
+    <span class="dot"></span><span class="chip-name">${esc(acc?.name || "")}</span>${label ? `<span class="src">· ${label}</span>` : ""}${low ? `<span class="chip-warn" aria-hidden="true">${peak >= 100 ? "⛔" : "⚠"}</span>` : ""}<span class="caret">▾</span></button>`;
+}
+
+/** Одно предупреждение о лимитах над списком вместо значка в каждой строке. */
+function limitNotice(list) {
+  const used = new Set(list.filter((s) => s.cwd_exists).map((s) => chatAccount(s).acc?.id));
+  const low = st.accounts.filter((a) => used.has(a.id) && (usagePeak(a) ?? 0) >= LIMIT_WARN);
+  if (!low.length) return "";
+  return low.map((a) => {
+    const peak = usagePeak(a);
+    const alt = st.accounts.filter((x) => x.id !== a.id && x.logged_in).sort((x, y) => (usagePeak(x) ?? 0) - (usagePeak(y) ?? 0))[0];
+    const altOk = alt && (usagePeak(alt) ?? 0) < LIMIT_WARN;
+    return `<div class="limit-note" style="--c:${a.color}"><span class="dot"></span>
+      <span>${peak >= 100 ? `У «${esc(a.name)}» лимит исчерпан` : `У «${esc(a.name)}» осталось ${Math.max(0, 100 - Math.round(peak))}% лимита`} — ${esc(untilText(peakResets(a)))}.
+      ${altOk ? `При открытии чата CC Deck предложит «${esc(alt.name)}».` : ""}</span></div>`;
+  }).join("");
+}
+
+/** Заголовок группы по дате: Сегодня / Вчера / На этой неделе / В этом месяце / Раньше. */
+function dayGroup(ms) {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const t = d0.getTime();
+  if (ms >= t) return "Сегодня";
+  if (ms >= t - 864e5) return "Вчера";
+  if (ms >= t - 6 * 864e5) return "На этой неделе";
+  if (ms >= t - 30 * 864e5) return "В этом месяце";
+  return "Раньше";
 }
 
 /* ================================================================== открыть чат */
@@ -1034,14 +1063,24 @@ async function openProject(path, accId, appId = null) {
 }
 
 /* ================================================================== проекты */
+/** Папка проекта для группировки: рабочие копии <проект>/.claude/worktrees/<имя> относятся к проекту. */
+function projectRoot(cwd) {
+  const m = String(cwd || "").match(/^(.*?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+/i);
+  return m ? m[1] : cwd;
+}
+
 function projectsOf(list) {
   const map = new Map();
   for (const s of list) {
     if (!s.cwd) continue;
-    const k = normPath(s.cwd);
-    const p = map.get(k) || { cwd: s.cwd, n: 0, last: 0, exists: s.cwd_exists };
+    const root = projectRoot(s.cwd);
+    const k = normPath(root);
+    const p = map.get(k) || { cwd: root, n: 0, last: 0, exists: false, worktrees: new Set() };
     p.n++;
     p.last = Math.max(p.last, s.modified_ms);
+    if (root !== s.cwd) p.worktrees.add(normPath(s.cwd));
+    else p.exists = p.exists || s.cwd_exists;
+    if (root !== s.cwd && s.cwd_exists) p.exists = true;
     map.set(k, p);
   }
   return [...map.values()].sort((a, b) => b.last - a.last);
@@ -1052,22 +1091,29 @@ function renderProjects() {
   let ps = projectsOf(st.sessions);
   if (st.hideMissing) ps = ps.filter((p) => p.exists);
   const cur = st.project && normPath(st.project);
-  $("#projects").innerHTML = ps.map((p) => {
+  const isTemp = (p) => /scratch-workspaces|[\\/]temp[\\/]/i.test(p.cwd);
+  const main = ps.filter((p) => !isTemp(p));
+  const temp = ps.filter(isTemp);
+  const open = store.get("ccdeck-temp-open") === "1" || temp.some((p) => cur === normPath(p.cwd));
+  const row = (p) => {
     const { acc, bound } = projectAccount(p.cwd);
     return `<div class="proj ${cur === normPath(p.cwd) ? "active" : ""}" role="listitem" tabindex="0" data-cwd="${esc(p.cwd)}"
         aria-label="Проект ${esc(baseName(p.cwd))}, чатов: ${p.n}${bound ? ", аккаунт " + esc(acc.name) : ""}">
-      <span class="pname" title="${esc(p.cwd)}">${esc(baseName(p.cwd))}</span>
+      <span class="pname" title="${esc(p.cwd)}${p.worktrees?.size ? ` — и ${p.worktrees.size} рабочих копий (.claude/worktrees)` : ""}">${esc(baseName(p.cwd))}</span>
       ${bound ? `<span class="pacc" title="Аккаунт проекта"><span class="dot" style="--c:${acc.color}"></span>${esc(acc.name)}</span>` : ""}
       <span class="n" aria-hidden="true">${p.n}</span>
       ${p.exists && hasApps() ? `<button class="proj-open" data-open-proj="${esc(p.cwd)}" aria-haspopup="menu"
           title="Открыть проект в ${esc(defaultApp()?.name || "редакторе")} под выбранным аккаунтом">${esc(defaultApp()?.name || "Открыть")} ▸</button>` : ""}</div>`;
-  }).join("") || `<div class="muted small" style="padding:4px 8px">Проектов пока нет</div>`;
+  };
+  $("#projects").innerHTML = (main.map(row).join("") || `<div class="muted small" style="padding:4px 8px">Проектов пока нет</div>`)
+    + (temp.length ? `<details class="proj-group" ${open ? "open" : ""}><summary title="Временные папки чатов приложения Claude">Временные папки <span class="n">${temp.length}</span></summary>${temp.map(row).join("")}</details>` : "");
+  $("#projects .proj-group")?.addEventListener("toggle", (e) => store.set("ccdeck-temp-open", e.target.open ? "1" : "0"));
 }
 
-function toggleProject(cwd) {
+function toggleProject(cwd, keyboard = false) {
   st.project = st.project && normPath(st.project) === normPath(cwd) ? null : cwd;
   render();
-  $(`.proj[data-cwd="${CSS.escape(cwd)}"]`)?.focus();
+  if (keyboard) $(`.proj[data-cwd="${CSS.escape(cwd)}"]`)?.focus();
 }
 
 $("#projects").addEventListener("click", (e) => {
@@ -1082,7 +1128,7 @@ $("#projects").addEventListener("click", (e) => {
 $("#projects").addEventListener("keydown", (e) => {
   const el = e.target.closest(".proj");
   if (!el || e.target !== el) return;
-  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleProject(el.dataset.cwd); }
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleProject(el.dataset.cwd, true); }
   else if (e.key === "ArrowDown") { e.preventDefault(); el.nextElementSibling?.focus(); }
   else if (e.key === "ArrowUp") { e.preventDefault(); el.previousElementSibling?.focus(); }
 });
@@ -1150,7 +1196,7 @@ function filtered() {
   let hidden = 0;
   const list = st.sessions.filter((s) => {
     if (st.hideMissing && !s.cwd_exists) { hidden++; return false; }
-    if (proj && normPath(s.cwd) !== proj) return false;
+    if (proj && normPath(projectRoot(s.cwd)) !== proj) return false;
     if (st.show === "open" || st.accFilter) {
       const r = runMap.get(s.id);
       if (!r) return false;
@@ -1192,17 +1238,18 @@ function renderList() {
   if (!list.length) {
     $("#list").innerHTML = head + emptyState();
   } else {
-    $("#list").innerHTML = head + list.slice(0, LIMIT).map((s) => {
+    let lastGroup = null;
+    $("#list").innerHTML = head + limitNotice(list) + list.slice(0, LIMIT).map((s) => {
+      const group = dayGroup(s.modified_ms);
+      const groupHead = group !== lastGroup ? `<div class="day-head" role="presentation">${group}</div>` : "";
+      lastGroup = group;
       const title = s.title || s.first_prompt || s.id;
       const prompt = s.last_prompt && s.last_prompt !== title ? s.last_prompt : s.title ? s.first_prompt : null;
       const run = runMap.get(s.id);
       const runAcc = run && runAccount(run);
       const desk = s.entrypoint === "claude-desktop" ? recordedAccount(s) : null;
       const { acc, source } = chatAccount(s);
-      const peak = usagePeak(acc);
-      const warn = peak != null && peak >= LIMIT_WARN && s.cwd_exists
-        ? `<span class="badge warn">${peak >= 100 ? `у «${esc(acc.name)}» лимит исчерпан` : `у «${esc(acc.name)}» осталось ${Math.max(0, 100 - Math.round(peak))}%`}</span>` : "";
-      return `<div class="row ${s.id === selId ? "sel" : ""}" role="listitem" data-id="${s.id}" style="--c:${acc?.color}">
+      return `${groupHead}<div class="row ${s.id === selId ? "sel" : ""}" role="listitem" data-id="${s.id}" style="--c:${acc?.color}">
         <div class="title" title="${esc(title)}">${hl(title)}</div>
         <div class="actions">
           ${s.cwd_exists ? `${chip(acc, source, "data-chip")}
@@ -1210,12 +1257,11 @@ function renderList() {
           <button class="icon-btn" data-more title="Ещё" aria-label="Ещё действия с чатом" aria-haspopup="menu">⋯</button>
         </div>
         <div class="meta">
-          <a href="#" data-proj="${esc(s.cwd || "")}" title="${esc(s.cwd || "")}">${hl(baseName(s.cwd))}</a>
+          <a href="#" data-proj="${esc(projectRoot(s.cwd) || "")}" title="${esc(s.cwd || "")}">${hl(baseName(s.cwd))}</a>
           <span title="${new Date(s.modified_ms).toLocaleString("ru-RU")}">${ago(s.modified_ms)}</span>
           ${s.git_branch ? `<span>⎇ ${hl(s.git_branch)}</span>` : ""}
           ${run ? `<span class="badge live" title="Чат сейчас открыт${run.entrypoint === "claude-desktop" ? " в приложении Claude" : ""}"><span class="pulse">●</span> открыт · ${esc(runName(runAcc))}</span>` : ""}
           ${!run && desk ? `<span class="badge" title="Чат из приложения Claude; под этим аккаунтом он шёл последний раз">приложение Claude · ${esc(runName(desk))}</span>` : ""}
-          ${warn}
           ${!s.cwd_exists ? `<span class="badge missing">папки проекта нет</span>` : ""}
         </div>
         ${prompt ? `<div class="prompt" title="${esc(prompt)}">${hl(prompt)}</div>` : ""}
@@ -1332,7 +1378,7 @@ function sessionMenu(s, x, y) {
       const a = b.dataset.a;
       if (a === "ed") openChat(s);
       if (a === "term") openTerminal(s);
-      if (a === "proj") { st.project = s.cwd; render(); }
+      if (a === "proj") { st.project = projectRoot(s.cwd); render(); }
       if (a === "open") call("reveal", { path: s.cwd });
       if (a === "cmd") { await navigator.clipboard.writeText(`claude --resume ${s.id}`); toast("Скопировано: claude --resume …"); }
       if (a === "del") {
