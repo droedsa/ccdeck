@@ -13,5 +13,5 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4"
   },
-  "description": "Аккаунты и чаты Claude Code: свой аккаунт для каждого проекта и чата"
+  "description": "Manage multiple Claude Code accounts: the right account for every project and chat, usage limits, and memory sync across computers"
 }

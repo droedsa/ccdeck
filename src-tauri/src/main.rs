@@ -1,8 +1,8 @@
-// Без консольного окна в release-сборке на Windows
+// No console window in release builds on Windows
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    // Копия приложения под именем ccdeck-wrap — обёртка для расширения VS Code
+    // A copy of the app named ccdeck-wrap is the wrapper for the VS Code extension
     if ccdeck_lib::wrap::is_wrapper_invocation() {
         ccdeck_lib::wrap::main();
     }
@@ -11,7 +11,7 @@ fn main() {
         Some("--dump") => ccdeck_lib::dump(args.get(2).cloned()),
         Some("--sync-memory") => std::process::exit(ccdeck_lib::sync_memory_cli()),
         Some("--wrap") => {
-            // отладка: ccdeck --wrap <claude> <args…>
+            // debugging: ccdeck --wrap <claude> <args…>
             ccdeck_lib::wrap::main_from(args[2..].to_vec())
         }
         _ => ccdeck_lib::run(),

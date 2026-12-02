@@ -1,19 +1,19 @@
-//! Синхронизация авто-памяти Claude Code между компьютерами через один общий git-репозиторий.
+//! Syncs Claude Code auto-memory between computers through one shared git repository.
 //!
-//! Раскладка репозитория:
-//!   projects/<ключ>/…      — файлы памяти проекта (MEMORY.md и записи)
-//!   machines.json          — на каком компьютере какой ключ какой локальной папке соответствует
-//! Ключ проекта не зависит от пути на компьютере: из git-адреса проекта
-//! (gitlab.com-droedsa-hub), а без git — из имени папки проекта.
+//! Repository layout:
+//!   projects/<key>/…       — project memory files (MEMORY.md and entries)
+//!   machines.json          — which key maps to which local folder on each computer
+//! A project key doesn't depend on its path on a computer: it comes from the project's git URL
+//! (gitlab.com-droedsa-hub), or, without git, from the project folder name.
 //!
-//! Источник правды — локальные папки `~/.claude/projects/<папка>/memory`. Клон репозитория
-//! на каждой синхронизации приводится к origin/main, а слияние делается пофайлово (трёхсторонне,
-//! по сохранённой базе), поэтому git-конфликтов не бывает:
-//!   - менялось только здесь — отправляем; только там — забираем;
-//!   - MEMORY.md изменён с обеих сторон — объединяем построчно;
-//!   - запись изменена с обеих сторон — конфликт: ничего не трогаем, показываем выбор.
-//! Удалённые на другом компьютере файлы перед удалением копируются в корзину CC Deck.
-//! Force-push не используется никогда.
+//! The source of truth is the local folders `~/.claude/projects/<folder>/memory`. The repository
+//! clone is reset to origin/main on every sync, and merging is done per file (three-way,
+//! against a saved base), so git conflicts never happen:
+//!   - changed only here — push; only there — pull;
+//!   - MEMORY.md changed on both sides — merge line by line;
+//!   - a memory entry changed on both sides — conflict: touch nothing, offer a choice.
+//! Files deleted on the other computer are copied to the CC Deck trash before deletion.
+//! Force-push is never used.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -22,22 +22,22 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-// ------------------------------------------------------------------ настройки и состояние
+// ------------------------------------------------------------------ settings and state
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct MemoryCfg {
-    /// адрес общего репозитория (None — синхронизация не подключена)
+    /// shared repository URL (None — sync isn't set up)
     pub repo_url: Option<String>,
-    /// ключи проектов, которые не синхронизируются
+    /// keys of projects that aren't synced
     #[serde(default)]
     pub excluded: Vec<String>,
-    /// ключи, которые пользователь явно включил (перекрывает исключения по умолчанию)
+    /// keys the user explicitly turned on (overrides the default exclusions)
     #[serde(default)]
     pub included: Vec<String>,
-    /// ключ -> имя локальной папки проекта в ~/.claude/projects (подтверждённые сопоставления)
+    /// key -> local project folder name in ~/.claude/projects (confirmed mappings)
     #[serde(default)]
     pub mapping: HashMap<String, String>,
-    /// синхронизировать автоматически (раз в 5 мин и при изменениях)
+    /// sync automatically (every 5 min and on changes)
     #[serde(default = "yes")]
     pub auto: bool,
 }
@@ -52,14 +52,14 @@ pub struct Conflict {
     pub local_text: String,
     pub remote_text: String,
     pub remote_hash: String,
-    /// с какого компьютера пришла версия (по последнему коммиту, если известно)
+    /// which computer the version came from (by the last commit, if known)
     pub remote_host: Option<String>,
     pub at_ms: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct MemState {
-    /// ключ -> файл -> хэш последней общей версии
+    /// key -> file -> hash of the last common version
     #[serde(default)]
     pub base: HashMap<String, BTreeMap<String, String>>,
     #[serde(default)]
@@ -68,7 +68,7 @@ pub struct MemState {
     pub last_sync_ms: u64,
     #[serde(default)]
     pub last_error: Option<String>,
-    /// ключи, которые есть в репозитории (по последней синхронизации)
+    /// keys present in the repository (as of the last sync)
     #[serde(default)]
     pub repo_keys: Vec<String>,
 }
@@ -143,12 +143,12 @@ fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
     run("git", args, dir, timeout)
 }
 
-/// Запуск внешней команды без окна консоли, с таймаутом. stdout при успехе, иначе последняя строка stderr.
+/// Runs an external command without a console window, with a timeout. Returns stdout on success, otherwise the last stderr line.
 pub fn run(program: &str, args: &[&str], dir: &Path, timeout: Duration) -> Result<String, String> {
     run_ex(program, args, dir, timeout, false)
 }
 
-/// interactive = true: git может показать окно входа (Git Credential Manager) — для мастера подключения.
+/// interactive = true: git may show a sign-in window (Git Credential Manager) — for the setup wizard.
 pub fn run_ex(program: &str, args: &[&str], dir: &Path, timeout: Duration, interactive: bool) -> Result<String, String> {
     let mut cmd = Command::new(program);
     if !interactive {
@@ -171,14 +171,14 @@ pub fn run_ex(program: &str, args: &[&str], dir: &Path, timeout: Duration, inter
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().map_err(|e| format!("{program} не найден: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("{program} not found: {e}"))?;
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) if start.elapsed() > timeout => {
                 let _ = child.kill();
-                return Err(format!("{program} {} — превышено время ожидания", args.first().unwrap_or(&"")));
+                return Err(format!("{program} {} timed out", args.first().unwrap_or(&"")));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(40)),
             Err(e) => return Err(e.to_string()),
@@ -191,15 +191,15 @@ pub fn run_ex(program: &str, args: &[&str], dir: &Path, timeout: Duration, inter
         let err = String::from_utf8_lossy(&out.stderr);
         let lines: Vec<&str> = err.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         let tail = lines[lines.len().saturating_sub(3)..].join(" ");
-        Err(if tail.is_empty() { "ошибка".into() } else { tail })
+        Err(if tail.is_empty() { "error".into() } else { tail })
     }
 }
 pub const T_LOCAL: Duration = Duration::from_secs(20);
 pub const T_NET: Duration = Duration::from_secs(45);
 
-// ------------------------------------------------------------------ проекты и ключи
+// ------------------------------------------------------------------ projects and keys
 
-/// Ключ проекта: из git-адреса (host-owner-repo), иначе из имени папки проекта.
+/// Project key: from the git URL (host-owner-repo), otherwise from the project folder name.
 pub fn project_key(cwd: Option<&str>, folder: &str) -> String {
     if let Some(c) = cwd {
         if Path::new(c).is_dir() {
@@ -247,8 +247,8 @@ fn slug(s: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-/// Восстановить путь проекта по имени папки Claude Code (обратное к folder_for_path):
-/// обходим диск и ищем папки, чьё «закодированное» имя совпадает с очередным куском.
+/// Recovers a project path from its Claude Code folder name (the inverse of folder_for_path):
+/// walks the disk looking for folders whose "encoded" name matches the next chunk.
 pub fn resolve_folder(folder: &str) -> Option<String> {
     let enc = |n: &str| -> String { n.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect() };
     let (root, rest) = if folder.len() > 3 && folder.as_bytes()[1] == b'-' && folder.as_bytes()[2] == b'-' && folder.as_bytes()[0].is_ascii_alphabetic() {
@@ -264,7 +264,7 @@ pub fn resolve_folder(folder: &str) -> Option<String> {
         }
         let rd = fs::read_dir(dir).ok()?;
         let mut names: Vec<String> = rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_string()).collect();
-        names.sort_by_key(|n| std::cmp::Reverse(n.len())); // длинные совпадения сначала
+        names.sort_by_key(|n| std::cmp::Reverse(n.len())); // longest matches first
         for n in names {
             let en = enc(&n);
             if en.eq_ignore_ascii_case(rest) {
@@ -281,7 +281,7 @@ pub fn resolve_folder(folder: &str) -> Option<String> {
     walk(&root, &rest, &enc, 0).map(|p| p.to_string_lossy().to_string())
 }
 
-/// Имя папки, которое Claude Code даёт проекту по его пути: всё, кроме букв и цифр, → «-».
+/// The folder name Claude Code gives a project based on its path: everything except letters and digits → "-".
 pub fn folder_for_path(path: &str) -> String {
     path.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
@@ -294,7 +294,7 @@ pub struct LocalProject {
     pub name: String,
     pub files: usize,
     pub modified_ms: u64,
-    /// временные папки (скретчи приложения Claude) — по умолчанию не синхронизируются
+    /// temporary folders (Claude app scratch folders) — not synced by default
     pub temporary: bool,
 }
 
@@ -303,7 +303,7 @@ fn is_skipped(rel: &str) -> bool {
     first == ".git" || first == "_skill" || rel.ends_with(".lock") || rel.ends_with(".tmp")
 }
 
-/// Файлы памяти: относительный путь (через /) -> полный путь.
+/// Memory files: relative path (with /) -> full path.
 fn list_files(dir: &Path) -> BTreeMap<String, PathBuf> {
     fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<String, PathBuf>) {
         let Ok(rd) = fs::read_dir(dir) else { return };
@@ -335,7 +335,7 @@ fn dir_mtime(dir: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// Проекты этого компьютера, у которых есть память. folder_cwd — папка проекта по чатам.
+/// Projects on this computer that have memory. folder_cwd — project folders taken from chats.
 pub fn discover(env: &Env, folder_cwd: &HashMap<String, String>) -> Vec<LocalProject> {
     let mut key_cache: HashMap<String, String> = HashMap::new();
     let mut out = vec![];
@@ -374,7 +374,7 @@ pub fn discover(env: &Env, folder_cwd: &HashMap<String, String>) -> Vec<LocalPro
     out
 }
 
-/// Синхронизируется ли проект с учётом настроек.
+/// Whether a project is synced, given the settings.
 pub fn enabled(cfg: &MemoryCfg, p_key: &str, temporary: bool) -> bool {
     if cfg.excluded.iter().any(|k| k == p_key) {
         return false;
@@ -382,15 +382,15 @@ pub fn enabled(cfg: &MemoryCfg, p_key: &str, temporary: bool) -> bool {
     !temporary || cfg.included.iter().any(|k| k == p_key)
 }
 
-/// ключ -> локальная папка: подтверждённые сопоставления + найденные проекты.
-/// Если двум папкам соответствует один ключ (тот же путь в разном регистре) — берём свежую.
+/// key -> local folder: confirmed mappings + discovered projects.
+/// If two folders map to one key (the same path in different case), take the newer one.
 pub fn effective_mapping(cfg: &MemoryCfg, locals: &[LocalProject]) -> BTreeMap<String, String> {
     let mut m: BTreeMap<String, String> = BTreeMap::new();
     for p in locals {
         if !enabled(cfg, &p.key, p.temporary) {
             continue;
         }
-        m.entry(p.key.clone()).or_insert_with(|| p.folder.clone()); // locals уже отсортированы по свежести
+        m.entry(p.key.clone()).or_insert_with(|| p.folder.clone()); // locals are already sorted newest first
     }
     for (k, f) in &cfg.mapping {
         if !cfg.excluded.contains(k) {
@@ -400,16 +400,16 @@ pub fn effective_mapping(cfg: &MemoryCfg, locals: &[LocalProject]) -> BTreeMap<S
     m
 }
 
-// ------------------------------------------------------------------ содержимое
+// ------------------------------------------------------------------ content
 
-/// Устойчивый хэш содержимого (FNV-1a 64) с нормализацией переводов строк.
+/// Stable content hash (FNV-1a 64) with normalized line endings.
 pub fn hash_bytes(b: &[u8]) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
     let mut prev_cr = false;
     for &c in b {
         if prev_cr && c == b'\n' {
             prev_cr = false;
-            continue; // \r\n уже засчитан как \n
+            continue; // \r\n already counted as \n
         }
         let c2 = if c == b'\r' { b'\n' } else { c };
         prev_cr = c == b'\r';
@@ -425,8 +425,8 @@ fn read_text(p: &Path) -> String {
     fs::read(p).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default()
 }
 
-/// Построчное объединение MEMORY.md: строки обеих сторон без повторов, порядок локальный,
-/// пришедшие строки — следом. Ссылки на файлы, которых нет ни здесь, ни там, убираются.
+/// Line-by-line merge of MEMORY.md: lines from both sides without duplicates, in local order,
+/// with incoming lines after them. Links to files that exist on neither side are dropped.
 pub fn merge_index(local: &str, remote: &str, exists: impl Fn(&str) -> bool) -> String {
     let norm = |s: &str| s.trim().to_string();
     let mut seen: HashSet<String> = HashSet::new();
@@ -456,7 +456,7 @@ fn link_target(line: &str) -> Option<String> {
     (t.ends_with(".md") && !t.contains("://")).then(|| t.to_string())
 }
 
-// ------------------------------------------------------------------ синхронизация
+// ------------------------------------------------------------------ sync
 
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct Report {
@@ -483,7 +483,7 @@ fn lock(env: &Env) -> Result<LockGuard, String> {
                     continue;
                 }
                 if Instant::now() > deadline {
-                    return Err("Синхронизация уже идёт".into());
+                    return Err("Sync is already running".into());
                 }
                 std::thread::sleep(Duration::from_millis(250));
             }
@@ -497,7 +497,7 @@ impl Drop for LockGuard {
     }
 }
 
-/// Клонировать репозиторий (или проверить, что клон уже есть и смотрит туда же).
+/// Clones the repository (or checks that the clone already exists and points to the same place).
 pub fn connect(env: &Env, url: &str) -> Result<(), String> {
     if env.repo_dir.join(".git").is_dir() {
         let cur = git(&env.repo_dir, &["remote", "get-url", "origin"], T_LOCAL).unwrap_or_default();
@@ -512,14 +512,14 @@ pub fn connect(env: &Env, url: &str) -> Result<(), String> {
     let parent = env.repo_dir.parent().unwrap().to_path_buf();
     let name = env.repo_dir.file_name().unwrap().to_string_lossy().to_string();
     run_ex("git", &["clone", "-q", url, &name], &parent, Duration::from_secs(300), true)
-        .map_err(|e| format!("Не удалось получить репозиторий: {e}"))?;
+        .map_err(|e| format!("Couldn't fetch the repository: {e}"))?;
     let _ = git(&env.repo_dir, &["config", "user.name", &format!("CC Deck ({})", env.host)], T_LOCAL);
     let _ = git(&env.repo_dir, &["config", "user.email", "ccdeck@localhost"], T_LOCAL);
     let _ = git(&env.repo_dir, &["config", "core.autocrlf", "false"], T_LOCAL);
     Ok(())
 }
 
-/// Привести клон к origin/main. Возвращает false, если сеть недоступна.
+/// Resets the clone to origin/main. Returns false if the network is unavailable.
 fn update_clone(env: &Env) -> Result<bool, String> {
     let d = &env.repo_dir;
     if git(d, &["fetch", "-q", "origin"], T_NET).is_err() {
@@ -530,14 +530,14 @@ fn update_clone(env: &Env) -> Result<bool, String> {
         git(d, &["checkout", "-q", "-B", "main", "origin/main"], T_LOCAL)?;
         git(d, &["reset", "-q", "--hard", "origin/main"], T_LOCAL)?;
     } else {
-        // пустой репозиторий: работаем на нерождённой ветке main
+        // empty repository: work on the unborn main branch
         let _ = git(d, &["checkout", "-q", "--orphan", "main"], T_LOCAL);
     }
     let _ = git(d, &["clean", "-q", "-fd"], T_LOCAL);
     Ok(true)
 }
 
-/// Ключи проектов в клоне репозитория.
+/// Project keys in the repository clone.
 pub fn repo_keys(env: &Env) -> Vec<String> {
     let mut v: Vec<String> = fs::read_dir(env.repo_dir.join("projects"))
         .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_string()).collect())
@@ -566,11 +566,11 @@ fn write_file(p: &Path, text: &[u8]) -> Result<(), String> {
     fs::write(p, text).map_err(|e| e.to_string())
 }
 
-/// Одна полная синхронизация. locals — проекты этого компьютера (discover).
+/// One full sync. locals — this computer's projects (discover).
 pub fn sync(env: &Env, locals: &[LocalProject]) -> Result<Report, String> {
     let cfg = env.load_cfg();
     if cfg.repo_url.is_none() || !env.repo_dir.join(".git").is_dir() {
-        return Err("Синхронизация памяти не подключена".into());
+        return Err("Memory sync isn't set up".into());
     }
     let _guard = lock(env)?;
     let mut state = env.load_state();
@@ -580,7 +580,7 @@ pub fn sync(env: &Env, locals: &[LocalProject]) -> Result<Report, String> {
         let mut rep = Report { projects: mapping.len(), at_ms: now_ms(), ..Default::default() };
         if !update_clone(env)? {
             rep.offline = true;
-            state.last_error = Some("Нет связи с репозиторием — синхронизируем позже".into());
+            state.last_error = Some("Couldn't reach the repository — will sync later".into());
             env.save_state(&state)?;
             return Ok(rep);
         }
@@ -611,7 +611,7 @@ pub fn sync(env: &Env, locals: &[LocalProject]) -> Result<Report, String> {
                     continue;
                 }
                 if l == b {
-                    // здесь не менялось — берём с другого компьютера
+                    // unchanged here — take the other computer's version
                     match &r {
                         Some(h) => {
                             write_file(&lp, &fs::read(&rp).map_err(|e| e.to_string())?)?;
@@ -628,7 +628,7 @@ pub fn sync(env: &Env, locals: &[LocalProject]) -> Result<Report, String> {
                     continue;
                 }
                 if r == b {
-                    // там не менялось — отправляем своё
+                    // unchanged there — push ours
                     match &l {
                         Some(h) => {
                             write_file(&rp, &fs::read(&lp).map_err(|e| e.to_string())?)?;
@@ -642,7 +642,7 @@ pub fn sync(env: &Env, locals: &[LocalProject]) -> Result<Report, String> {
                     rep.pushed.push(label);
                     continue;
                 }
-                // изменено с обеих сторон
+                // changed on both sides
                 match (&l, &r) {
                     (Some(_), Some(_)) if f == "MEMORY.md" => {
                         let merged = merge_index(&read_text(&lp), &read_text(&rp), |t| {
@@ -654,19 +654,19 @@ pub fn sync(env: &Env, locals: &[LocalProject]) -> Result<Report, String> {
                         rep.merged.push(label);
                     }
                     (Some(h), None) => {
-                        // там удалили, здесь изменили — оставляем изменённое и отправляем
+                        // deleted there, changed here — keep the changed file and push it
                         write_file(&rp, &fs::read(&lp).map_err(|e| e.to_string())?)?;
                         base.insert(f.clone(), h.clone());
                         rep.pushed.push(label);
                     }
                     (None, Some(h)) => {
-                        // здесь удалили, там изменили — возвращаем изменённое
+                        // deleted here, changed there — restore the changed file
                         write_file(&lp, &fs::read(&rp).map_err(|e| e.to_string())?)?;
                         base.insert(f.clone(), h.clone());
                         rep.pulled.push(label);
                     }
                     (Some(_), Some(rh)) => {
-                        // конфликт: ничего не трогаем, ждём выбора пользователя
+                        // conflict: touch nothing, wait for the user's choice
                         conflicts.push(Conflict {
                             key: key.clone(),
                             file: f.clone(),
@@ -684,7 +684,7 @@ pub fn sync(env: &Env, locals: &[LocalProject]) -> Result<Report, String> {
             }
         }
 
-        // кто какой папке соответствует — для подключения следующих компьютеров
+        // which folder maps to which key — for connecting more computers
         let mpath = env.repo_dir.join("machines.json");
         let mut machines: BTreeMap<String, BTreeMap<String, String>> = read_json(&mpath).unwrap_or_default();
         let mine: BTreeMap<String, String> = mapping.clone();
@@ -700,7 +700,7 @@ pub fn sync(env: &Env, locals: &[LocalProject]) -> Result<Report, String> {
             let when = chrono_like(now_ms());
             git(&env.repo_dir, &["commit", "-q", "-m", &format!("memory: {} {}", env.host, when)], T_LOCAL)?;
             if git(&env.repo_dir, &["push", "-q", "origin", "HEAD:main"], T_NET).is_err() {
-                // кто-то успел раньше — повторяем с новым состоянием (локальные папки не тронуты для pushed)
+                // someone pushed first — retry with the new state (local folders are untouched for pushed)
                 continue;
             }
         }
@@ -713,17 +713,17 @@ pub fn sync(env: &Env, locals: &[LocalProject]) -> Result<Report, String> {
         env.save_state(&state)?;
         return Ok(rep);
     }
-    state.last_error = Some("Не удалось отправить изменения: репозиторий всё время меняется. Попробуйте ещё раз.".into());
+    state.last_error = Some("Couldn't push changes: the repository keeps changing. Try again.".into());
     env.save_state(&state)?;
     Err(state.last_error.clone().unwrap())
 }
 
 fn chrono_like(ms: u64) -> String {
-    // YYYY-MM-DD HH:MM (UTC) без внешних зависимостей
+    // YYYY-MM-DD HH:MM (UTC) without external dependencies
     let s = ms / 1000;
     let (d, rem) = (s / 86400, s % 86400);
     let (h, mi) = (rem / 3600, (rem % 3600) / 60);
-    // дни → дата (алгоритм Хиннанта)
+    // days → date (Hinnant's algorithm)
     let z = d as i64 + 719468;
     let era = z.div_euclid(146097);
     let doe = z - era * 146097;
@@ -737,15 +737,15 @@ fn chrono_like(ms: u64) -> String {
     format!("{y:04}-{m:02}-{day:02} {h:02}:{mi:02}")
 }
 
-/// Решение конфликта: "local" — оставить версию этого компьютера, "remote" — взять другую,
-/// "both" — объединить обе в одном файле. Применится при следующей синхронизации.
+/// Resolves a conflict: "local" — keep this computer's version, "remote" — take the other one,
+/// "both" — combine both in one file. Takes effect on the next sync.
 pub fn resolve(env: &Env, key: &str, file: &str, choice: &str, folder: &str) -> Result<(), String> {
     let mut state = env.load_state();
     let i = state
         .conflicts
         .iter()
         .position(|c| c.key == key && c.file == file)
-        .ok_or("Конфликт уже решён")?;
+        .ok_or("This conflict is already resolved")?;
     let c = state.conflicts.remove(i);
     let lp = env.projects_root.join(folder).join("memory").join(file);
     match choice {
@@ -755,29 +755,29 @@ pub fn resolve(env: &Env, key: &str, file: &str, choice: &str, folder: &str) -> 
             write_file(&lp, c.remote_text.as_bytes())?;
         }
         "both" => {
-            let from = c.remote_host.clone().unwrap_or_else(|| "другого компьютера".into());
+            let from = c.remote_host.clone().unwrap_or_else(|| "the other computer".into());
             let merged = format!(
-                "{}\n\n<!-- версия с {from}, объединено в CC Deck -->\n\n{}\n",
+                "{}\n\n<!-- version from {from}, merged in CC Deck -->\n\n{}\n",
                 c.local_text.trim_end(),
                 c.remote_text.trim()
             );
             write_file(&lp, merged.as_bytes())?;
         }
-        _ => return Err("Неизвестный выбор".into()),
+        _ => return Err("Unknown choice".into()),
     }
-    // база = версия с другого компьютера: следующая синхронизация отправит наш выбор
+    // base = the other computer's version: the next sync will push our choice
     state.base.entry(key.to_string()).or_default().insert(file.to_string(), c.remote_hash);
     env.save_state(&state)
 }
 
-// ------------------------------------------------------------------ подключение (мастер)
+// ------------------------------------------------------------------ setup (wizard)
 
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct Tools {
     pub git: bool,
-    /// логин активного аккаунта GitHub CLI (gh), если установлен и выполнен вход
+    /// login of the active GitHub CLI (gh) account, if installed and signed in
     pub gh: Option<String>,
-    /// логин GitLab CLI (glab)
+    /// GitLab CLI (glab) login
     pub glab: Option<String>,
 }
 
@@ -796,19 +796,19 @@ pub fn tools() -> Tools {
 
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct RepoCheck {
-    /// git видит репозиторий (адрес верный, доступ есть)
+    /// git can see the repository (the URL is correct and access is granted)
     pub reachable: bool,
-    /// Some(true) — приватный, Some(false) — ПУБЛИЧНЫЙ, None — проверить не удалось
+    /// Some(true) — private, Some(false) — PUBLIC, None — couldn't check
     pub private: Option<bool>,
-    /// в репозитории ещё ничего нет (первый компьютер)
+    /// the repository is still empty (first computer)
     pub empty: bool,
-    /// уже есть память проектов (projects/…)
+    /// already holds project memory (projects/…)
     pub has_memory: bool,
     pub error: Option<String>,
     pub web_url: Option<String>,
 }
 
-/// host, owner/name из адреса репозитория.
+/// host, owner/name from the repository URL.
 pub fn parse_repo(url: &str) -> Option<(String, String)> {
     let mut u = url.trim().to_string();
     for p in ["https://", "http://", "ssh://"] {
@@ -827,7 +827,7 @@ pub fn parse_repo(url: &str) -> Option<(String, String)> {
     (path.contains('/')).then(|| (host.to_lowercase(), path.to_string()))
 }
 
-/// Публичный ли репозиторий: анонимный запрос к API. 404 — приватный (или нет такого).
+/// Whether the repository is public: an anonymous API request. 404 — private (or doesn't exist).
 fn is_private(host: &str, path: &str) -> Option<bool> {
     let api = match host {
         "github.com" => format!("https://api.github.com/repos/{path}"),
@@ -860,34 +860,34 @@ pub fn check_repo(url: &str) -> RepoCheck {
             c.empty = out.trim().is_empty();
         }
         Err(e) => {
-            let host = parse_repo(url).map(|x| x.0).unwrap_or_else(|| "сервис".into());
+            let host = parse_repo(url).map(|x| x.0).unwrap_or_else(|| "your Git host".into());
             let ssh = url.trim().starts_with("git@") || url.trim().starts_with("ssh://");
             c.error = Some(if e.contains("correct access rights") || e.contains("not found") || e.contains("does not exist") || e.contains("does not appear to be") {
                 if ssh {
-                    format!("Репозиторий не найден или нет доступа. Проверьте адрес и что SSH-ключ этого компьютера добавлен в {host}. Можно вставить HTTPS-адрес — тогда появится окно входа.")
+                    format!("Repository not found or no access. Check the URL and make sure this computer's SSH key is added to {host}. You can paste an HTTPS URL instead — a sign-in window will appear.")
                 } else {
-                    format!("Репозиторий не найден или нет доступа. Проверьте адрес и что вы вошли в нужный аккаунт {host}.")
+                    format!("Repository not found or no access. Check the URL and make sure you're signed in to the right account on {host}.")
                 }
             } else if e.contains("Authentication") || e.contains("Permission denied") || e.contains("403") || e.contains("could not read Username") {
-                format!("Нет доступа: войдите в аккаунт {host}. Для HTTPS-адреса окно входа появится при проверке.")
-            } else if e.contains("Could not resolve host") || e.contains("timed out") || e.contains("превышено время") {
-                "Нет связи с сервером — проверьте интернет.".into()
+                format!("No access: sign in to your account on {host}. For an HTTPS URL, a sign-in window will appear during the check.")
+            } else if e.contains("Could not resolve host") || e.contains("timed out") {
+                "Couldn't reach the server — check your internet connection.".into()
             } else {
                 e
             });
         }
     }
     if c.reachable && !c.empty {
-        // заглянуть, есть ли там уже память (одна быстрая ls-tree без клонирования невозможна — проверим по веткам)
+        // check whether memory is already there (a quick ls-tree without cloning isn't possible — check the branches)
         c.has_memory = true;
     }
     c
 }
 
-/// Создать приватный репозиторий через gh или glab (их активный аккаунт). Возвращает адрес для git.
+/// Creates a private repository via gh or glab (their active account). Returns the URL for git.
 pub fn create_repo(tool: &str, name: &str) -> Result<String, String> {
     let home = dirs::home_dir().unwrap_or_default();
-    let desc = "Память Claude Code (CC Deck). Приватный.";
+    let desc = "Claude Code memory (CC Deck). Private.";
     match tool {
         "gh" => {
             let login = run("gh", &["api", "user", "--jq", ".login"], &home, T_NET)?;
@@ -902,15 +902,15 @@ pub fn create_repo(tool: &str, name: &str) -> Result<String, String> {
                 .ok()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
                 .and_then(|v| v.get("username").and_then(|x| x.as_str()).map(String::from))
-                .ok_or("GitLab: не удалось узнать логин")?;
+                .ok_or("GitLab: couldn't get the login")?;
             let _ = out;
             Ok(format!("git@gitlab.com:{user}/{name}.git"))
         }
-        _ => Err("Неизвестный способ".into()),
+        _ => Err("Unknown method".into()),
     }
 }
 
-/// Отключить синхронизацию на этом компьютере (локальная память и репозиторий не трогаются).
+/// Turns off sync on this computer (local memory and the repository are left untouched).
 pub fn disconnect(env: &Env) -> Result<(), String> {
     let mut cfg = env.load_cfg();
     cfg.repo_url = None;
@@ -919,7 +919,7 @@ pub fn disconnect(env: &Env) -> Result<(), String> {
     Ok(())
 }
 
-// ------------------------------------------------------------------ тесты
+// ------------------------------------------------------------------ tests
 
 #[cfg(test)]
 mod tests {
@@ -944,10 +944,10 @@ mod tests {
 
     #[test]
     fn index_merge() {
-        let l = "# Память\n- [A](a.md) — a\n- [B](b.md) — b\n";
-        let r = "# Память\n- [A](a.md) — a\n- [C](c.md) — c\n- [X](gone.md) — x\n";
+        let l = "# Memory\n- [A](a.md) — a\n- [B](b.md) — b\n";
+        let r = "# Memory\n- [A](a.md) — a\n- [C](c.md) — c\n- [X](gone.md) — x\n";
         let m = merge_index(l, r, |t| t != "gone.md");
-        assert_eq!(m, "# Память\n- [A](a.md) — a\n- [B](b.md) — b\n- [C](c.md) — c\n");
+        assert_eq!(m, "# Memory\n- [A](a.md) — a\n- [B](b.md) — b\n- [C](c.md) — c\n");
     }
 
     #[test]
@@ -956,7 +956,7 @@ mod tests {
         assert_ne!(hash_bytes(b"a"), hash_bytes(b"b"));
     }
 
-    /// Два «компьютера» с разными путями проекта и общий bare-репозиторий.
+    /// Two "computers" with different project paths and a shared bare repository.
     #[test]
     fn two_machines_roundtrip() {
         let root = std::env::temp_dir().join(format!("ccdeck-memsync-{}", std::process::id()));
@@ -977,21 +977,21 @@ mod tests {
         };
         let a = mk("pc-a");
         let b = mk("pc-b");
-        // один проект, разные папки на компьютерах
+        // one project, a different folder on each computer
         let la = a.projects_root.join("D--projects-hub").join("memory");
         let lb = b.projects_root.join("-Users-me-code-hub").join("memory");
         write_file(&la.join("MEMORY.md"), b"# Hub\n- [A](a.md) - a\n").unwrap();
         write_file(&la.join("a.md"), b"fact A\n").unwrap();
         let proj = |e: &Env, folder: &str| -> Vec<LocalProject> {
             let mut m = HashMap::new();
-            m.insert(folder.to_string(), "Z:\\nope\\hub".to_string()); // ключ по имени папки проекта: "hub"
+            m.insert(folder.to_string(), "Z:\\nope\\hub".to_string()); // key from the project folder name: "hub"
             discover(e, &m)
         };
 
-        // A отправляет
+        // A pushes
         let r = sync(&a, &proj(&a, "D--projects-hub")).unwrap();
         assert_eq!(r.pushed.len(), 2, "{r:?}");
-        // B подключается: проекта у него ещё нет — сопоставляем вручную
+        // B connects: it doesn't have the project yet — map it manually
         let mut cb = b.load_cfg();
         cb.mapping.insert("hub".into(), "-Users-me-code-hub".into());
         b.save_cfg(&cb).unwrap();
@@ -999,7 +999,7 @@ mod tests {
         assert_eq!(r.pulled.len(), 2, "{r:?}");
         assert_eq!(read_text(&lb.join("a.md")), "fact A\n");
 
-        // B дописывает запись и индекс, A правит индекс по-своему → индекс объединяется
+        // B adds an entry and updates the index, A edits the index its own way → the index is merged
         write_file(&lb.join("b.md"), b"fact B\n").unwrap();
         write_file(&lb.join("MEMORY.md"), b"# Hub\n- [A](a.md) - a\n- [B](b.md) - b\n").unwrap();
         sync(&b, &proj(&b, "-Users-me-code-hub")).unwrap();
@@ -1011,7 +1011,7 @@ mod tests {
         let idx = read_text(&la.join("MEMORY.md"));
         assert!(idx.contains("(b.md)") && idx.contains("(c.md)"), "{idx}");
 
-        // конфликт одной записи
+        // conflict on a single entry
         sync(&b, &proj(&b, "-Users-me-code-hub")).unwrap();
         write_file(&la.join("a.md"), b"fact A from A\n").unwrap();
         write_file(&lb.join("a.md"), b"fact A from B\n").unwrap();
@@ -1020,15 +1020,15 @@ mod tests {
         assert_eq!(r.conflicts, 1);
         let st = b.load_state();
         assert_eq!(st.conflicts[0].remote_host.as_deref(), Some("PC-A"));
-        assert_eq!(read_text(&lb.join("a.md")), "fact A from B\n", "при конфликте ничего не трогаем");
-        // B выбирает «обе»
+        assert_eq!(read_text(&lb.join("a.md")), "fact A from B\n", "a conflict must leave files untouched");
+        // B picks "both"
         resolve(&b, "hub", "a.md", "both", "-Users-me-code-hub").unwrap();
         sync(&b, &proj(&b, "-Users-me-code-hub")).unwrap();
         sync(&a, &proj(&a, "D--projects-hub")).unwrap();
         let both = read_text(&la.join("a.md"));
         assert!(both.contains("from A") && both.contains("from B"), "{both}");
 
-        // удаление на одном компьютере → удаление на другом с копией в корзине
+        // deletion on one computer → deletion on the other, with a copy in the trash
         fs::remove_file(lb.join("c.md")).unwrap();
         sync(&b, &proj(&b, "-Users-me-code-hub")).unwrap();
         let r = sync(&a, &proj(&a, "D--projects-hub")).unwrap();
@@ -1036,7 +1036,7 @@ mod tests {
         assert!(!la.join("c.md").exists());
         assert!(fs::read_dir(a.trash_dir.join("hub")).unwrap().count() == 1);
 
-        // machines.json знает обе папки
+        // machines.json knows both folders
         let m: BTreeMap<String, BTreeMap<String, String>> = read_json(&a.repo_dir.join("machines.json")).unwrap();
         assert_eq!(m["PC-A"]["hub"], "D--projects-hub");
         assert_eq!(m["PC-B"]["hub"], "-Users-me-code-hub");
@@ -1046,7 +1046,7 @@ mod tests {
 
 #[cfg(test)]
 mod live_tests {
-    /// Ручная проверка мастера на настоящих сервисах (только чтение):
+    /// Manual check of the wizard against real services (read-only):
     /// cargo test memsync::live_tests -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -1054,10 +1054,10 @@ mod live_tests {
         let t = super::tools();
         println!("git: {}, gh: {:?}, glab: {:?}", t.git, t.gh, t.glab);
         let c = super::check_repo("git@gitlab.com:droedsa/claude-memory.git");
-        println!("приватный репо: reachable={} private={:?} empty={} err={:?}", c.reachable, c.private, c.empty, c.error);
+        println!("private repo: reachable={} private={:?} empty={} err={:?}", c.reachable, c.private, c.empty, c.error);
         let c = super::check_repo("https://github.com/droedsa/ccdeck.git");
-        println!("публичный репо: reachable={} private={:?} empty={}", c.reachable, c.private, c.empty);
+        println!("public repo: reachable={} private={:?} empty={}", c.reachable, c.private, c.empty);
         let c = super::check_repo("git@gitlab.com:droedsa/no-such-repo-ccdeck-test.git");
-        println!("несуществующий: reachable={} private={:?} err={:?}", c.reachable, c.private, c.error);
+        println!("nonexistent: reachable={} private={:?} err={:?}", c.reachable, c.private, c.error);
     }
 }

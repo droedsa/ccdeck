@@ -1,4 +1,4 @@
-//! Команды интерфейса и фоновая синхронизация памяти (см. memsync.rs).
+//! UI commands and background memory sync (see memsync.rs).
 
 use crate::memsync::{self, Env, LocalProject};
 use crate::{accounts, wrap, AppState};
@@ -16,7 +16,7 @@ pub fn env() -> Env {
     Env::default_for(&wrap::app_dir(), accounts::default_claude_dir().join("projects"))
 }
 
-/// Папка проекта по чатам: имя папки в ~/.claude/projects -> путь проекта.
+/// Project folders from chats: folder name in ~/.claude/projects -> project path.
 fn folder_cwd(state: &AppState) -> HashMap<String, String> {
     let cache = state.cache.lock().unwrap();
     let mut m = HashMap::new();
@@ -84,7 +84,7 @@ fn status_inner(state: &AppState) -> MemoryStatus {
     let mut projects = vec![];
     for p in &ls {
         if !seen.insert(p.key.clone()) {
-            continue; // та же память в папке с другим регистром пути — показываем один раз
+            continue; // same memory in a folder whose path differs only in case — show it once
         }
         let on = memsync::enabled(&cfg, &p.key, p.temporary);
         let state = if !on {
@@ -107,7 +107,7 @@ fn status_inner(state: &AppState) -> MemoryStatus {
             state: state.into(),
         });
     }
-    // есть в репозитории, но на этом компьютере не сопоставлены
+    // in the repository but not mapped on this computer
     for k in &st.repo_keys {
         if seen.contains(k) {
             continue;
@@ -172,7 +172,7 @@ pub async fn memory_create_repo(tool: String, name: String) -> Result<String, St
         .map_err(|e| e.to_string())?
 }
 
-/// Подключить репозиторий. Публичный не подключаем никогда.
+/// Connects the repository. A public one is never connected.
 #[tauri::command]
 pub async fn memory_connect(app: AppHandle, url: String) -> Result<MemoryStatus, String> {
     let u = url.trim().to_string();
@@ -181,10 +181,10 @@ pub async fn memory_connect(app: AppHandle, url: String) -> Result<MemoryStatus,
         tauri::async_runtime::spawn_blocking(move || memsync::check_repo(&u)).await.map_err(|e| e.to_string())?
     };
     if check.private == Some(false) {
-        return Err("Этот репозиторий публичный — память в него отправлять нельзя. Сделайте его приватным или создайте новый.".into());
+        return Err("This repository is public — memory can't be sent there. Make it private or create a new one.".into());
     }
     if !check.reachable {
-        return Err(check.error.unwrap_or_else(|| "Нет доступа к репозиторию".into()));
+        return Err(check.error.unwrap_or_else(|| "No access to the repository".into()));
     }
     let e = env();
     {
@@ -199,7 +199,7 @@ pub async fn memory_connect(app: AppHandle, url: String) -> Result<MemoryStatus,
     let mut cfg = e.load_cfg();
     cfg.repo_url = Some(u);
     e.save_cfg(&cfg)?;
-    // первая синхронизация — в фоне, интерфейс узнает о ней по событию
+    // the first sync runs in the background; the UI learns about it from an event
     spawn_sync(app.clone(), true);
     Ok(status_inner(&app.state::<AppState>()))
 }
@@ -216,7 +216,7 @@ pub async fn memory_sync(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Включить / выключить синхронизацию проекта.
+/// Turns sync on or off for a project.
 #[tauri::command]
 pub async fn memory_set_project(state: State<'_, AppState>, key: String, enabled: bool, temporary: bool) -> Result<MemoryStatus, String> {
     let e = env();
@@ -233,12 +233,12 @@ pub async fn memory_set_project(state: State<'_, AppState>, key: String, enabled
     Ok(status_inner(&state))
 }
 
-/// Сопоставить проект из репозитория с папкой проекта на этом компьютере (путь к проекту).
+/// Maps a project from the repository to a project folder on this computer (the project path).
 #[tauri::command]
 pub async fn memory_map(app: AppHandle, key: String, project_path: String) -> Result<MemoryStatus, String> {
     let path = project_path.trim();
     if path.is_empty() || !Path::new(path).is_dir() {
-        return Err("Папка проекта не найдена".into());
+        return Err("Project folder not found".into());
     }
     let folder = memsync::folder_for_path(path);
     let e = env();
@@ -256,7 +256,7 @@ pub async fn memory_resolve(app: AppHandle, key: String, file: String, choice: S
     let e = env();
     let cfg = e.load_cfg();
     let mapping = memsync::effective_mapping(&cfg, &locals(&state));
-    let folder = mapping.get(&key).cloned().ok_or("Проект не сопоставлен с папкой на этом компьютере")?;
+    let folder = mapping.get(&key).cloned().ok_or("This project isn't mapped to a folder on this computer")?;
     memsync::resolve(&e, &key, &file, &choice, &folder)?;
     spawn_sync(app.clone(), true);
     Ok(())
@@ -271,7 +271,7 @@ pub async fn memory_set_auto(state: State<'_, AppState>, auto: bool) -> Result<M
     Ok(status_inner(&state))
 }
 
-/// Запустить синхронизацию в фоне (если ещё не идёт) и сообщить интерфейсу результат.
+/// Starts a sync in the background (unless one is already running) and reports the result to the UI.
 pub fn spawn_sync(app: AppHandle, manual: bool) {
     if SYNCING.swap(true, Ordering::SeqCst) {
         return;
@@ -295,7 +295,7 @@ pub fn spawn_sync(app: AppHandle, manual: bool) {
     });
 }
 
-/// Отпечаток всех синхронизируемых папок памяти: меняется, если что-то правили.
+/// Fingerprint of all synced memory folders: changes whenever something is edited.
 fn fingerprint(e: &Env, ls: &[LocalProject]) -> u64 {
     let cfg = e.load_cfg();
     let mut h: u64 = 0;
@@ -313,7 +313,7 @@ fn fingerprint(e: &Env, ls: &[LocalProject]) -> u64 {
     h
 }
 
-/// Фон: при изменениях памяти (проверка раз в 30 с) и не реже раза в 5 минут.
+/// Background: on memory changes (checked every 30 s) and at least every 5 minutes.
 pub fn start_background(app: AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(20));
@@ -335,10 +335,10 @@ pub fn start_background(app: AppHandle) {
     });
 }
 
-/// `ccdeck --sync-memory` — одна синхронизация без окна (для хуков Claude Code).
+/// `ccdeck --sync-memory` — a single sync without a window (for Claude Code hooks).
 pub fn cli_sync() -> i32 {
     let e = env();
-    // папки проектов по чатам — из кэша сессий CC Deck
+    // project folders from chats — from the CC Deck session cache
     let cache = crate::sessions::Cache::load(wrap::app_dir().join("sessions-cache-v3.json"));
     let mut fc = HashMap::new();
     for s in cache.all() {
@@ -350,15 +350,15 @@ pub fn cli_sync() -> i32 {
     match memsync::sync(&e, &ls) {
         Ok(r) => {
             if !r.pulled.is_empty() {
-                println!("Память: пришли изменения с другого компьютера — {}.", r.pulled.join(", "));
+                println!("Memory: received changes from the other computer — {}.", r.pulled.join(", "));
             }
             if r.conflicts > 0 {
-                println!("Память: конфликтов {} — разберите их в CC Deck.", r.conflicts);
+                println!("Memory: {} conflict(s) — resolve them in CC Deck.", r.conflicts);
             }
             0
         }
         Err(err) => {
-            println!("Память: {err}");
+            println!("Memory: {err}");
             1
         }
     }
@@ -366,7 +366,7 @@ pub fn cli_sync() -> i32 {
 
 #[cfg(test)]
 mod tests {
-    /// Ручная проверка на реальных данных: cargo test memcmd -- --ignored --nocapture
+    /// Manual check on real data: cargo test memcmd -- --ignored --nocapture
     #[test]
     #[ignore]
     fn real_projects_keys() {
@@ -381,9 +381,9 @@ mod tests {
         let ls = crate::memsync::discover(&e, &fc);
         let cfg = crate::memsync::MemoryCfg { auto: true, ..Default::default() };
         let map = crate::memsync::effective_mapping(&cfg, &ls);
-        println!("проектов с памятью: {}, к синхронизации: {}, временных: {}", ls.len(), map.len(), ls.iter().filter(|p| p.temporary).count());
+        println!("projects with memory: {}, to sync: {}, temporary: {}", ls.len(), map.len(), ls.iter().filter(|p| p.temporary).count());
         for p in ls.iter().filter(|p| !p.temporary).take(40) {
-            println!("  {:<38} {:>3} файлов  ← {}", p.key, p.files, p.name);
+            println!("  {:<38} {:>3} files  ← {}", p.key, p.files, p.name);
         }
     }
 }

@@ -1,15 +1,15 @@
-/* CC Deck — стили. Цвета подобраны под WCAG AA (см. docs/ux-audit.md, В1). */
+/* CC Deck — styles. Colors are chosen to meet WCAG AA (see docs/ux-audit.md, I1). */
 :root {
   --bg: #f7f6f3;
   --panel: #ffffff;
   --side: #efede8;
   --text: #1f1e1d;
-  --muted: #615e58;          /* ≥4.5:1 и на --side, и на --bg */
-  --line: #e2dfd8;           /* разделители */
-  --line-strong: #b9b4aa;    /* рамки кнопок и полей, ≥3:1 */
+  --muted: #615e58;          /* ≥4.5:1 on both --side and --bg */
+  --line: #e2dfd8;           /* dividers */
+  --line-strong: #b9b4aa;    /* button and field borders, ≥3:1 */
   --hover: #f1efea;
-  --accent: #d97757;         /* декор: подсветка, полоски */
-  --accent-strong: #b0532f;  /* фон основных кнопок: белый текст ≥4.5:1 */
+  --accent: #d97757;         /* decoration: highlights, stripes */
+  --accent-strong: #b0532f;  /* primary button background: white text ≥4.5:1 */
   --danger: #b8402f;
   --danger-strong: #b8402f;
   --ok: #2f7547;
@@ -89,7 +89,7 @@ kbd {
 }
 mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; border-radius: 3px; }
 
-/* ================================================================ боковая панель */
+/* ================================================================ sidebar */
 #sidebar {
   background: var(--side);
   border-right: 1px solid var(--line);
@@ -105,7 +105,7 @@ mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: in
   color: var(--muted); margin: 18px 4px 8px; font-weight: 600;
 }
 
-/* --- карточка аккаунта */
+/* --- account card */
 .acc {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -142,7 +142,7 @@ mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: in
 .vs-line { font-size: 12px; color: var(--muted); margin: 10px 4px 0; display: flex; align-items: center; gap: 6px; }
 .vs-line .link { margin-left: auto; }
 
-/* --- проекты */
+/* --- projects */
 #projects { display: flex; flex-direction: column; gap: 1px; }
 .proj {
   display: flex; align-items: center; gap: 8px;
@@ -154,7 +154,7 @@ mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: in
 .proj .pname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj .pacc { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text); white-space: nowrap; font-weight: 400; }
 .proj .n { color: var(--muted); font-size: 12px; min-width: 18px; text-align: right; }
-/* «VS Code ▸» — плавно проявляется поверх числа чатов при наведении (и при фокусе с клавиатуры) */
+/* "VS Code ▸" — fades in over the chat count on hover (and on keyboard focus) */
 .proj { position: relative; }
 .proj .n, .proj .pacc { transition: opacity .18s ease; }
 .proj .proj-open {
@@ -173,7 +173,7 @@ mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: in
 .proj:hover .pacc, .proj:focus-visible .pacc, .proj:has(.proj-open:focus-visible) .pacc { opacity: 0; }
 .proj { transition: background-color .18s ease, box-shadow .18s ease; }
 
-/* ================================================================ основная часть */
+/* ================================================================ main area */
 main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
 header { padding: 14px 18px 8px; border-bottom: 1px solid var(--line); }
 .search { display: flex; gap: 8px; }
@@ -195,7 +195,7 @@ header { padding: 14px 18px 8px; border-bottom: 1px solid var(--line); }
   background: color-mix(in srgb, var(--c) 14%, var(--panel)); border-color: color-mix(in srgb, var(--c) 45%, var(--line));
 }
 
-/* --- первый запуск: чек-лист */
+/* --- first run: checklist */
 #banner {
   margin: 10px 16px 0; padding: 12px 14px; border-radius: 12px;
   background: color-mix(in srgb, var(--accent) 9%, var(--panel));
@@ -213,7 +213,7 @@ header { padding: 14px 18px 8px; border-bottom: 1px solid var(--line); }
 .steps-list li .why { color: var(--muted); font-size: 12px; }
 .steps-list li button { margin-left: auto; }
 
-/* --- панель проекта */
+/* --- project bar */
 #project-bar {
   display: flex; flex-direction: column; gap: 8px;
   padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--panel);
@@ -223,7 +223,7 @@ header { padding: 14px 18px 8px; border-bottom: 1px solid var(--line); }
 .pb-row .path { margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .pb-row .path b { font-weight: 650; font-size: 15px; }
 
-/* --- список чатов */
+/* --- chat list */
 .list { overflow-y: auto; flex: 1; padding: 8px 12px 30px; }
 .empty { text-align: center; color: var(--muted); padding: 50px 20px; line-height: 1.6; }
 .empty button { margin-top: 10px; }
@@ -261,7 +261,7 @@ header { padding: 14px 18px 8px; border-bottom: 1px solid var(--line); }
 .badge.live { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
 .badge.warn, .badge.missing { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 
-/* --- метка аккаунта (у чата и проекта) */
+/* --- account label (on chats and projects) */
 .chip {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 3px 8px; border-radius: 8px; font-size: 12.5px; color: var(--text);
@@ -275,7 +275,7 @@ header { padding: 14px 18px 8px; border-bottom: 1px solid var(--line); }
 .chip.own { border-width: 2px; padding: 2px 7px; }
 .chip.own .src { color: var(--text); font-weight: 600; }
 
-/* ================================================================ меню, окна, уведомления */
+/* ================================================================ menus, dialogs, toasts */
 .menu {
   position: fixed; z-index: 30; min-width: 230px; max-width: 360px;
   background: var(--panel); border: 1px solid var(--line-strong); border-radius: 9px;
@@ -326,7 +326,7 @@ label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .colors button { width: 28px; height: 28px; min-height: 28px; border-radius: 50%; padding: 0; background: var(--c); border: 2px solid transparent; }
 .colors button[aria-pressed="true"] { border-color: var(--text); box-shadow: inset 0 0 0 2px var(--panel); }
 
-/* справка */
+/* help */
 .chain { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 10px 0 4px; }
 .chain span.step { padding: 3px 9px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--bg); font-size: 13px; }
 .chain .arrow { color: var(--muted); }
@@ -339,7 +339,7 @@ ol.steps li { margin-bottom: 8px; }
 }
 .chip-demo .dot { background: var(--c); }
 
-/* уведомления */
+/* toasts */
 .toast {
   position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 50;
   background: var(--text); color: var(--bg); padding: 9px 12px 9px 16px; border-radius: 9px;
@@ -351,7 +351,7 @@ ol.steps li { margin-bottom: 8px; }
 .toast.err { background: var(--danger-strong); color: #fff; }
 .toast button { color: inherit; border-color: color-mix(in srgb, currentColor 50%, transparent); background: none; font-size: 12px; min-height: 24px; padding: 1px 8px; }
 
-/* обновление приложения */
+/* app update */
 #update[hidden] { display: none; }
 .upd {
   background: color-mix(in srgb, var(--ok) 10%, var(--panel));
@@ -361,7 +361,7 @@ ol.steps li { margin-bottom: 8px; }
 .upd .upd-notes { margin: 4px 0; max-height: 60px; overflow: hidden; }
 .upd button { margin-top: 8px; }
 
-/* ================================================================ анимации (лёгкие) */
+/* ================================================================ animations (subtle) */
 button, .chip, .row, .proj, .acc, .live-btn, .seg, .filter-chip {
   transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease, opacity .15s ease;
 }
@@ -391,7 +391,7 @@ button { transition-property: background-color, border-color, color, box-shadow,
 .toast:not([hidden]) { animation: toast-in .2s cubic-bezier(.2,.8,.2,1); }
 #banner:not([hidden]), #update:not([hidden]) .upd, #project-bar:not([hidden]) { animation: slide-up .2s ease-out; }
 
-/* появление при запуске — только первый раз, чтобы не мигать при обновлениях */
+/* fade-in at launch — first time only, so refreshes don't flicker */
 .intro .row { animation: slide-up .28s ease-out both; }
 .intro .row:nth-child(2) { animation-delay: .03s; } .intro .row:nth-child(3) { animation-delay: .06s; }
 .intro .row:nth-child(4) { animation-delay: .09s; } .intro .row:nth-child(5) { animation-delay: .12s; }
@@ -401,7 +401,7 @@ button { transition-property: background-color, border-color, color, box-shadow,
 .intro .acc:nth-child(2) { animation-delay: .05s; }
 .intro .bar > i { animation: grow .7s ease-out both; }
 
-/* живой индикатор «открыто» */
+/* live "open" indicator */
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 .pulse { display: inline-block; animation: pulse 2s ease-in-out infinite; }
 
@@ -409,7 +409,7 @@ button { transition-property: background-color, border-color, color, box-shadow,
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-/* ================================================================ новый чат */
+/* ================================================================ new chat */
 .acc-chat { font-size: 12px; min-height: 24px; padding: 1px 8px; }
 .picks { display: flex; gap: 6px; flex-wrap: wrap; }
 .pick {
@@ -431,7 +431,7 @@ button { transition-property: background-color, border-color, color, box-shadow,
 #nc-note:empty { display: none; }
 #nc-open-wrap[hidden] { display: none; }
 
-/* ================================================================ синхронизация памяти */
+/* ================================================================ memory sync */
 .mem-card {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 9px 10px; margin-top: 10px; font-size: 13px;
@@ -489,7 +489,7 @@ button { transition-property: background-color, border-color, color, box-shadow,
 .mem-line b { white-space: nowrap; }
 #sidebar { overflow-x: hidden; }
 
-/* ================================================================ блок подключений (VS Code, память) */
+/* ================================================================ connections block (VS Code, memory) */
 .svc-box {
   margin-top: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 2px 6px;
@@ -509,13 +509,13 @@ button { transition-property: background-color, border-color, color, box-shadow,
 .svc-box .mem-alert { margin: 0 0 6px; }
 .meter-foot .age { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* раздельная кнопка «Открыть в … ▾» */
+/* split button "Open in … ▾" */
 .split-btn { display: inline-flex; }
 .split-btn button:first-child { border-radius: 8px 0 0 8px; }
 .split-btn button:last-child { border-radius: 0 8px 8px 0; border-left: 1px solid color-mix(in srgb, #fff 35%, transparent); padding: 5px 8px; }
 
-/* ================================================================ дизайн: аккуратнее */
-/* метка аккаунта одинаковой ширины — кнопки «Открыть» стоят ровной колонкой */
+/* ================================================================ design: polish */
+/* fixed-width account label — the "Open" buttons line up in a column */
 .row .actions .chip { width: 156px; justify-content: flex-start; }
 .chip .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .chip .src { white-space: nowrap; }
@@ -524,7 +524,7 @@ button { transition-property: background-color, border-color, color, box-shadow,
 .chip .chip-warn { font-size: 11px; color: var(--warn); }
 .chip.low { border-color: color-mix(in srgb, var(--warn) 55%, var(--line-strong)); }
 
-/* одно предупреждение о лимите над списком */
+/* a single usage-limit warning above the list */
 .limit-note {
   display: flex; align-items: center; gap: 8px; margin: 6px 4px 4px; padding: 8px 12px;
   border-radius: 9px; font-size: 13px; line-height: 1.4;
@@ -533,7 +533,7 @@ button { transition-property: background-color, border-color, color, box-shadow,
 }
 .limit-note .dot { background: var(--c); }
 
-/* группы по дате */
+/* date groups */
 .day-head {
   position: sticky; top: -8px; z-index: 2; padding: 10px 10px 4px; margin-top: 4px;
   font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
@@ -544,7 +544,7 @@ button { transition-property: background-color, border-color, color, box-shadow,
 .row .meta a { text-decoration: none; }
 .row .meta a:hover { text-decoration: underline; color: var(--text); }
 
-/* временные папки — свёрнутой группой */
+/* temporary folders — as a collapsed group */
 .proj-group { margin-top: 6px; }
 .proj-group summary {
   cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px;
@@ -555,12 +555,12 @@ button { transition-property: background-color, border-color, color, box-shadow,
 .proj-group[open] summary::before { transform: rotate(90deg); }
 .proj-group summary:hover { background: var(--hover); color: var(--text); }
 .proj-group summary .n { margin-left: auto; }
-/* «Открыть» в покое: в тёмной теме — светлее, чтобы читалось */
+/* "Open" at rest: lighter in the dark theme so it stays readable */
 .row .go { color: var(--go-text, var(--accent-strong)); }
 @media (prefers-color-scheme: dark) { :root { --go-text: #ec9a7c; } }
 .row:hover .go, .row.sel .go { color: #fff; }
 
-/* ================================================================ руководство */
+/* ================================================================ guide */
 .modal .card.guide-card { width: min(860px, 100%); padding: 0; overflow: hidden; }
 .guide { display: grid; grid-template-columns: 210px 1fr; height: min(620px, 86vh); }
 .g-nav { background: var(--side); border-right: 1px solid var(--line); padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; }

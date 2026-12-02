@@ -2,10 +2,10 @@ const invoke = window.__TAURI__.core.invoke;
 const listen = window.__TAURI__.event?.listen;
 
 const COLORS = ["#d97757", "#6a9bcc", "#788c5d", "#b07cc6", "#c9a227", "#5aa3a3"];
-const COLOR_NAMES = ["Оранжевый", "Голубой", "Зелёный", "Фиолетовый", "Жёлтый", "Бирюзовый"];
-const LIMIT_OFFER = 95; // % — предлагаем открыть под другим аккаунтом
-const LIMIT_WARN = 85;  // % — предупреждаем в строке чата
-const USAGE_STALE_MS = 15 * 60 * 1000; // старше — перед открытием тихо проверяем лимиты
+const COLOR_NAMES = ["Orange", "Blue", "Green", "Purple", "Yellow", "Teal"];
+const LIMIT_OFFER = 95; // % — offer to open under another account
+const LIMIT_WARN = 85;  // % — warn in the chat row
+const USAGE_STALE_MS = 15 * 60 * 1000; // older than this — quietly check usage limits before opening
 
 const st = {
   accounts: [],
@@ -24,7 +24,7 @@ const st = {
   project: null,
   hideMissing: true,
   show: "all",       // all | open
-  accFilter: null,   // id аккаунта: только чаты, открытые под ним
+  accFilter: null,   // account id: only chats open under it
   deepIds: null,
   deepQuery: "",
 };
@@ -37,13 +37,18 @@ const store = {
   set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
 };
 
-/* ================================================================== утилиты */
+/* ================================================================== utilities */
 function hl(text) {
   const t = esc(text);
   const q = st.q.trim();
   if (!q) return t;
   const re = new RegExp(esc(q).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
   return t.replace(re, (m) => `<mark>${m}</mark>`);
+}
+
+/** "1 chat", "3 chats". Named countOf so it doesn't clash with plural() in memory.js. */
+function countOf(n, one, many = one + "s") {
+  return `${n} ${n === 1 ? one : many}`;
 }
 
 function baseName(p) {
@@ -54,24 +59,24 @@ function baseName(p) {
 
 function ago(ms) {
   const d = (Date.now() - ms) / 1000;
-  if (d < 60) return "только что";
-  if (d < 3600) return `${Math.floor(d / 60)} мин назад`;
-  if (d < 86400) return `${Math.floor(d / 3600)} ч назад`;
-  if (d < 172800) return "вчера";
+  if (d < 60) return "just now";
+  if (d < 3600) return `${Math.floor(d / 60)} min ago`;
+  if (d < 86400) return `${Math.floor(d / 3600)} h ago`;
+  if (d < 172800) return "yesterday";
   const dt = new Date(ms);
-  return dt.toLocaleDateString("ru-RU", { day: "numeric", month: "short", year: dt.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  return dt.toLocaleDateString("en-US", { day: "numeric", month: "short", year: dt.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 }
 
 function untilText(iso) {
   if (!iso) return "";
   const s = (new Date(iso).getTime() - Date.now()) / 1000;
-  if (s <= 0) return "уже сбросился";
-  if (s < 3600) return `сброс через ${Math.ceil(s / 60)} мин`;
-  if (s < 86400) return `сброс через ${Math.floor(s / 3600)} ч ${Math.floor((s % 3600) / 60)} мин`;
-  return `сброс ${new Date(iso).toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "short" })}`;
+  if (s <= 0) return "already reset";
+  if (s < 3600) return `resets in ${Math.ceil(s / 60)} min`;
+  if (s < 86400) return `resets in ${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+  return `resets ${new Date(iso).toLocaleDateString("en-US", { weekday: "short", day: "numeric", month: "short" })}`;
 }
 
-/* --- уведомления: обычные исчезают сами, ошибки — висят до закрытия, их можно скопировать */
+/* --- toasts: regular ones hide on their own; errors stay until closed and can be copied */
 let toastTimer;
 function toast(msg, err = false) {
   const t = $("#toast");
@@ -79,7 +84,7 @@ function toast(msg, err = false) {
   t.className = "toast" + (err ? " err" : "");
   t.setAttribute("role", err ? "alert" : "status");
   t.innerHTML = `<span class="t-text">${esc(msg)}</span>${err
-    ? `<button data-t="copy" title="Скопировать текст ошибки">Скопировать</button><button data-t="x" aria-label="Закрыть">×</button>`
+    ? `<button data-t="copy" title="Copy error text">Copy</button><button data-t="x" aria-label="Close">×</button>`
     : ""}`;
   t.hidden = false;
   if (!err) toastTimer = setTimeout(() => (t.hidden = true), 3500);
@@ -89,7 +94,7 @@ $("#toast").addEventListener("click", async (e) => {
   if (!b) return;
   if (b.dataset.t === "copy") {
     await navigator.clipboard.writeText($("#toast .t-text").textContent);
-    b.textContent = "Скопировано";
+    b.textContent = "Copied";
   } else $("#toast").hidden = true;
 });
 
@@ -102,7 +107,7 @@ async function call(cmd, args) {
   }
 }
 
-/** Ждать, пока условие не станет истинным (опрос каждые 3 с, до 3 мин). */
+/** Wait until a condition becomes true (poll every 3 s, up to 3 min). */
 function waitFor(check, onDone, ms = 180000) {
   const t0 = Date.now();
   const tick = async () => {
@@ -112,7 +117,7 @@ function waitFor(check, onDone, ms = 180000) {
   setTimeout(tick, 3000);
 }
 
-/* ================================================================== какой аккаунт */
+/* ================================================================== which account */
 function normPath(p) {
   let s = String(p || "").trim().replace(/\\/g, "/");
   if (s.startsWith("//?/")) s = s.slice(4);
@@ -123,7 +128,7 @@ function normPath(p) {
 const accById = (id) => st.accounts.find((a) => a.id === id);
 const defAcc = () => accById(st.defaultAccount) || st.accounts[0];
 
-/** Аккаунт проекта: {acc, bound}. */
+/** Project account: {acc, bound}. */
 function projectAccount(path) {
   const p = normPath(path);
   let best = null;
@@ -133,21 +138,21 @@ function projectAccount(path) {
   return best ? { acc: accById(best.id), bound: true } : { acc: defAcc(), bound: false };
 }
 
-/** Аккаунт чата: первый, где выбран — чат → проект → основной. {acc, source}. */
+/** Chat account: the first one set — chat → project → default. {acc, source}. */
 function chatAccount(s) {
   const own = accById(st.chatBindings[s.id]);
   if (own) return { acc: own, source: "chat" };
   const p = projectAccount(s.cwd);
   return { acc: p.acc, source: p.bound ? "project" : "default" };
 }
-const SOURCE_LABEL = { chat: "для чата", project: "проект", default: "основной" };
+const SOURCE_LABEL = { chat: "chat", project: "project", default: "default" };
 const SOURCE_WHY = {
-  chat: "выбран для этого чата",
-  project: "так выбрано для проекта",
-  default: "основной аккаунт: для чата и проекта ничего не выбрано",
+  chat: "chosen for this chat",
+  project: "chosen for the project",
+  default: "the default account: nothing is chosen for the chat or project",
 };
 
-/** Процент с учётом сброса: если окно уже сбросилось, старое значение неактуально → 0. */
+/** Percentage accounting for resets: if the window has already reset, the old value is stale → 0. */
 function effUsage(val, resets) {
   if (val == null) return null;
   if (resets && Date.parse(resets) <= Date.now()) return 0;
@@ -159,7 +164,7 @@ function usagePeak(acc) {
   const vals = [effUsage(u.five_hour, u.five_hour_resets), effUsage(u.seven_day, u.seven_day_resets)].filter((v) => v != null);
   return vals.length ? Math.max(...vals) : null;
 }
-/** Когда сбросится самое загруженное окно. */
+/** When the most-used window resets. */
 function peakResets(acc) {
   const u = acc?.usage;
   if (!u) return null;
@@ -168,7 +173,7 @@ function peakResets(acc) {
   return fh >= sd ? u.five_hour_resets : u.seven_day_resets;
 }
 
-/** Под каким аккаунтом чат шёл на самом деле — по отметкам в файле чата (пишет приложение Claude). */
+/** Which account the chat actually ran under — from markers in the chat file (written by the Claude app). */
 function recordedAccount(s) {
   if (!s) return null;
   if (s.org_uuid) {
@@ -183,7 +188,7 @@ function recordedAccount(s) {
   return null;
 }
 
-/** Аккаунт открытого сейчас чата. */
+/** Account of a currently open chat. */
 function runAccount(run) {
   const s = st.sessions.find((x) => x.id === run.session_id);
   if (run.entrypoint === "claude-desktop" || s?.entrypoint === "claude-desktop") {
@@ -197,11 +202,11 @@ const runName = (r) => r?.acc?.name || r?.email || "?";
 const hasEditor = () => st.integration.editors.some((e) => e.installed);
 const connected = () => st.integration.editors.some((e) => e.connected);
 
-/* ================================================================== окна */
+/* ================================================================== dialogs */
 let modalState = null; // { onClose, returnFocus }
 let modalHideTimer = null;
 
-/** Плавно скрыть окно. */
+/** Hide the dialog smoothly. */
 function hideModal() {
   const m = $("#modal");
   m.classList.add("closing");
@@ -242,7 +247,7 @@ function closeModalByUser() {
   s?.returnFocus?.focus?.();
 }
 
-/** Диалог с кнопками → значение нажатой кнопки; Esc / клик мимо → null. */
+/** Dialog with buttons → value of the clicked button; Esc / click outside → null. */
 function choose(title, html, buttons, after = "") {
   return new Promise((resolve) => {
     modal(
@@ -259,7 +264,7 @@ function choose(title, html, buttons, after = "") {
   });
 }
 
-// ловушка фокуса в окне
+// focus trap inside the dialog
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Tab" || $("#modal").hidden) return;
   const items = [...$("#modal-card").querySelectorAll("button, input, summary, [tabindex]")].filter((x) => !x.disabled);
@@ -275,7 +280,7 @@ function showHelp(section) {
 }
 $("#help").onclick = showHelp;
 
-/* ================================================================== данные */
+/* ================================================================== data */
 async function loadAccounts() {
   st.accounts = await call("get_accounts");
 }
@@ -290,23 +295,23 @@ async function loadIntegration() {
   if (!st.apps) st.apps = await invoke("list_editors").catch(() => []);
 }
 
-/* ---------------------------------------------------------------- редакторы */
-/** Редактор по умолчанию для проектов: выбранный ранее, иначе VS Code, иначе первый найденный. */
+/* ---------------------------------------------------------------- editors */
+/** Default editor for projects: the one chosen earlier, otherwise VS Code, otherwise the first one found. */
 function defaultApp() {
   const apps = st.apps || [];
   return apps.find((a) => a.id === store.get("ccdeck-editor")) || apps.find((a) => a.kind === "vscode") || apps[0] || null;
 }
 const hasApps = () => (st.apps || []).length > 0;
 
-/** Меню выбора редактора; выбранный запоминается. */
+/** Editor picker menu; the choice is remembered. */
 function editorMenu(x, y, then) {
   const cur = defaultApp();
   openMenu(
-    `<div class="menu-head">Открывать проекты в:</div>` +
+    `<div class="menu-head">Open projects in:</div>` +
       (st.apps || []).map((a) => `<button role="menuitem" data-app="${a.id}">${esc(a.name)}
-        ${a.running ? `<span class="pct" title="Уже запущен">● запущен</span>` : ""}
-        ${cur && a.id === cur.id ? `<span class="check-mark" aria-label="выбран">✓</span>` : ""}</button>`).join("") +
-      `<div class="menu-note">Найдены на этом компьютере. В VS Code аккаунт выбирается для каждого чата; в остальных — аккаунт проекта при запуске редактора.</div>`,
+        ${a.running ? `<span class="pct" title="Already running">● running</span>` : ""}
+        ${cur && a.id === cur.id ? `<span class="check-mark" aria-label="selected">✓</span>` : ""}</button>`).join("") +
+      `<div class="menu-note">Found on this computer. In VS Code the account is chosen per chat; in the others, the project's account is used when the editor starts.</div>`,
     x, y,
     (b) => {
       if (!b.dataset.app) return;
@@ -354,49 +359,49 @@ function render() {
   window.renderMemory?.();
 }
 
-/* ================================================================== аккаунты */
+/* ================================================================== accounts */
 function meter(label, raw, resets) {
   const val = effUsage(raw, resets);
   if (val == null) return "";
   const wasReset = raw != null && val === 0 && raw !== 0;
   const cls = val >= LIMIT_WARN ? "high" : val >= 60 ? "mid" : "";
-  return `<div class="meter-row"><span>${label}: ${Math.round(val)}%${val >= 100 ? " · исчерпан" : ""}</span>
-            <span>${wasReset ? "окно сбросилось" : esc(untilText(resets))}</span></div>
+  return `<div class="meter-row"><span>${label}: ${Math.round(val)}%${val >= 100 ? " · used up" : ""}</span>
+            <span>${wasReset ? "window reset" : esc(untilText(resets))}</span></div>
           <div class="bar" role="img" aria-label="${label}: ${Math.round(val)}%"><i class="${cls}" style="width:${Math.min(100, val)}%"></i></div>`;
 }
 
 function usageFoot(a) {
   const u = a.usage;
   const busy = usageBusy.has(a.id);
-  const btn = `<button class="link" data-usage="${a.id}" title="Узнать актуальные лимиты у Anthropic">${busy ? "проверяю…" : "⟳ обновить"}</button>`;
-  if (!u?.fetched_ms) return `<div class="meter-foot"><span class="age">нет данных о лимитах</span>${btn.replace("⟳ обновить", "⟳ проверить")}</div>`;
+  const btn = `<button class="link" data-usage="${a.id}" title="Get current usage limits from Anthropic">${busy ? "checking…" : "⟳ refresh"}</button>`;
+  if (!u?.fetched_ms) return `<div class="meter-foot"><span class="age">no usage data</span>${btn.replace("⟳ refresh", "⟳ check")}</div>`;
   const old = Date.now() - u.fetched_ms > 3600e3;
-  const when = new Date(u.fetched_ms).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  return `<div class="meter-foot ${old ? "old" : ""}" title="${u.live ? "Данные с сервера Anthropic" : "Данные из кэша Claude Code"}">
-    <span class="age">${old ? "данные от " + esc(when) : "обновлено " + esc(ago(u.fetched_ms))}</span>${btn}</div>`;
+  const when = new Date(u.fetched_ms).toLocaleString("en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return `<div class="meter-foot ${old ? "old" : ""}" title="${u.live ? "Data from Anthropic's server" : "Data from the Claude Code cache"}">
+    <span class="age">${old ? "data from " + esc(when) : "updated " + esc(ago(u.fetched_ms))}</span>${btn}</div>`;
 }
 
 function renderAccounts() {
   $("#accounts").innerHTML = st.accounts.map((a) => {
     const u = a.usage;
     const live = st.running.filter((r) => runAccount(r).acc?.id === a.id).length;
-    // «тот же аккаунт» — только по данным, проверенным по входу (общий .claude.json может врать)
+    // "same account" — only from data verified via sign-in (the shared .claude.json can be wrong)
     const dup = a.verified && a.account_uuid && st.accounts.find((x) => x.id !== a.id && x.verified && x.account_uuid === a.account_uuid);
     const hasUsage = u && (u.five_hour != null || u.seven_day != null);
     return `<div class="acc" role="listitem" style="--c:${a.color}">
       <div class="acc-head">
         <span class="acc-name">${esc(a.name)}</span>
-        ${live ? `<button class="live-btn ${st.accFilter === a.id ? "on" : ""}" data-livefilter="${a.id}" title="Показать чаты, открытые сейчас под «${esc(a.name)}»"><span class="pulse">●</span> ${live} открыто</button>` : ""}
-        ${a.logged_in ? `<button class="acc-chat" data-newchat="${a.id}" title="Новый чат под «${esc(a.name)}»">+ Чат</button>` : ""}
-        <button class="icon-btn" data-edit="${a.id}" title="Настроить аккаунт" aria-label="Настроить аккаунт «${esc(a.name)}»">✎</button>
+        ${live ? `<button class="live-btn ${st.accFilter === a.id ? "on" : ""}" data-livefilter="${a.id}" title="Show chats open under “${esc(a.name)}” right now"><span class="pulse">●</span> ${live} open</button>` : ""}
+        ${a.logged_in ? `<button class="acc-chat" data-newchat="${a.id}" title="New chat under “${esc(a.name)}”">+ Chat</button>` : ""}
+        <button class="icon-btn" data-edit="${a.id}" title="Account settings" aria-label="Settings for account “${esc(a.name)}”">✎</button>
       </div>
-      <div class="acc-sub" title="${esc(a.dir)}">${a.email ? esc(a.email) : a.logged_in ? "Вход выполнен" : "Нет входа"}${a.verified
-        ? ` <span class="ok" title="Вход проверен у Anthropic" aria-label="вход проверен">✓</span>` : ""}</div>
-      ${a.logged_in ? `<div class="meter">${hasUsage ? meter("5 ч", u.five_hour, u.five_hour_resets) + meter("Неделя", u.seven_day, u.seven_day_resets) : ""}${usageFoot(a)}</div>` : ""}
-      ${dup ? `<div class="acc-warn">В «${esc(a.name)}» и «${esc(dup.name)}» вход под одним аккаунтом Claude.<br><button data-login="${a.id}">Войти заново</button></div>` : ""}
-      ${!a.exists ? `<div class="acc-warn">Папка аккаунта не найдена: <code>${esc(a.dir)}</code>. Уберите аккаунт или войдите заново.</div>` : ""}
-      ${a.exists && !a.shared_ok ? `<div class="acc-warn">Этот аккаунт не видит общих чатов.<br><button data-repair="${a.id}">Исправить</button></div>` : ""}
-      ${!a.logged_in ? `<div class="acc-actions"><button class="primary" data-login="${a.id}">Войти</button></div>` : ""}
+      <div class="acc-sub" title="${esc(a.dir)}">${a.email ? esc(a.email) : a.logged_in ? "Signed in" : "Not signed in"}${a.verified
+        ? ` <span class="ok" title="Sign-in verified with Anthropic" aria-label="sign-in verified">✓</span>` : ""}</div>
+      ${a.logged_in ? `<div class="meter">${hasUsage ? meter("5 h", u.five_hour, u.five_hour_resets) + meter("Week", u.seven_day, u.seven_day_resets) : ""}${usageFoot(a)}</div>` : ""}
+      ${dup ? `<div class="acc-warn">“${esc(a.name)}” and “${esc(dup.name)}” are signed in to the same Claude account.<br><button data-login="${a.id}">Sign in again</button></div>` : ""}
+      ${!a.exists ? `<div class="acc-warn">Account folder not found: <code>${esc(a.dir)}</code>. Remove the account or sign in again.</div>` : ""}
+      ${a.exists && !a.shared_ok ? `<div class="acc-warn">This account can't see shared chats.<br><button data-repair="${a.id}">Fix</button></div>` : ""}
+      ${!a.logged_in ? `<div class="acc-actions"><button class="primary" data-login="${a.id}">Sign in</button></div>` : ""}
     </div>`;
   }).join("");
 }
@@ -409,7 +414,7 @@ $("#accounts").addEventListener("click", async (e) => {
   else if (b.dataset.newchat) newChatDialog({ accId: b.dataset.newchat });
   else if (b.dataset.repair) {
     const rep = await call("repair_account", { id: b.dataset.repair });
-    showReport("Общие чаты подключены", rep);
+    showReport("Shared chats connected", rep);
     refreshAll();
   } else if (b.dataset.edit) editAccount(accById(b.dataset.edit));
   else if (b.dataset.livefilter) {
@@ -418,27 +423,27 @@ $("#accounts").addEventListener("click", async (e) => {
   }
 });
 
-/** Открыть вход и дождаться, пока он выполнится. */
+/** Start sign-in and wait until it's done. */
 async function loginFlow(id) {
   const a = accById(id);
   const before = { logged_in: a?.logged_in, verified: a?.verified };
   await call("login", { accountId: id });
-  toast(`Открыт терминал — войдите в аккаунт «${a?.name}». CC Deck подхватит вход сам.`);
+  toast(`A terminal is open — sign in to “${a?.name}”. CC Deck will pick up the sign-in automatically.`);
   waitFor(async () => {
     await loadAccounts();
     const now = accById(id);
-    // вход появился, или сменился (проверенный профиль сбросился из-за новых данных входа)
+    // sign-in appeared, or changed (the verified profile was reset by new sign-in data)
     return now && ((!before.logged_in && now.logged_in) || (before.verified && !now.verified));
   }, async () => {
     await refreshUsage(id, true);
-    toast(`Вход в «${accById(id)?.name}» выполнен ✓${accById(id)?.email ? " — " + accById(id).email : ""}`);
+    toast(`Signed in to “${accById(id)?.name}” ✓${accById(id)?.email ? " — " + accById(id).email : ""}`);
     render();
   });
 }
 
 const usageBusy = new Set();
 
-/** Спросить лимиты у сервера для аккаунта. silent — без сообщений. */
+/** Ask the server for an account's usage limits. silent — no messages. */
 async function refreshUsage(id, silent = false) {
   if (usageBusy.has(id)) return;
   usageBusy.add(id);
@@ -451,7 +456,7 @@ async function refreshUsage(id, silent = false) {
     if (!silent) {
       const fh = Math.round(effUsage(u.five_hour, u.five_hour_resets) ?? 0);
       const sd = Math.round(effUsage(u.seven_day, u.seven_day_resets) ?? 0);
-      toast(`${a?.name}: 5 ч — ${fh}%, неделя — ${sd}%${Math.max(fh, sd) >= 100 ? " · лимит исчерпан" : ""}`);
+      toast(`${a?.name}: 5 h — ${fh}%, week — ${sd}%${Math.max(fh, sd) >= 100 ? " · limit used up" : ""}`);
     }
   } catch (e) {
     if (!silent) toast(`${accById(id)?.name}: ${e}`, true);
@@ -463,7 +468,7 @@ async function refreshUsage(id, silent = false) {
 }
 
 function colorPicker(sel) {
-  return `<div class="colors" role="group" aria-label="Цвет">${COLORS.map((c, i) =>
+  return `<div class="colors" role="group" aria-label="Color">${COLORS.map((c, i) =>
     `<button type="button" data-c="${c}" aria-pressed="${c === sel}" aria-label="${COLOR_NAMES[i]}" title="${COLOR_NAMES[i]}" style="--c:${c}"></button>`).join("")}</div>`;
 }
 function bindColors(card, onPick) {
@@ -478,27 +483,27 @@ function bindColors(card, onPick) {
 
 function showReport(title, lines) {
   modal(
-    `<h3>${esc(title)}</h3><details><summary>Подробнее</summary><ul class="report">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>
-     <div class="buttons"><button data-x class="primary">Готово</button></div>`,
+    `<h3>${esc(title)}</h3><details><summary>Details</summary><ul class="report">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>
+     <div class="buttons"><button data-x class="primary">Done</button></div>`,
     (card, close) => (card.querySelector("[data-x]").onclick = close)
   );
 }
 
 async function addAccount() {
-  const dir = await call("suggest_dir", { name: "Личный" });
+  const dir = await call("suggest_dir", { name: "Personal" });
   const used = new Set(st.accounts.map((a) => a.color));
   let color = COLORS.find((c) => !used.has(c)) || COLORS[1];
   const main = st.accounts.find((a) => a.is_default);
   modal(
-    `<h3>Новый аккаунт</h3>
-     <p>В основном аккаунте сейчас вход как <b>${esc(main?.email || "—")}</b>. Добавьте сюда <b>другой</b> аккаунт Claude.
-        Чаты, проекты, память, скиллы и настройки будут общими — отдельным будет только вход.</p>
-     <label for="f-name">Название</label><input type="text" id="f-name" value="Личный">
-     <label>Цвет</label>${colorPicker(color)}
-     <details><summary>Дополнительно</summary>
-       <label for="f-dir">Папка для входа (<code>CLAUDE_CONFIG_DIR</code>)</label><input type="text" id="f-dir" value="${esc(dir)}">
+    `<h3>New account</h3>
+     <p>The default account is currently signed in as <b>${esc(main?.email || "—")}</b>. Add a <b>different</b> Claude account here.
+        Chats, projects, memory, skills and settings are shared — only the sign-in is separate.</p>
+     <label for="f-name">Name</label><input type="text" id="f-name" value="Personal">
+     <label>Color</label>${colorPicker(color)}
+     <details><summary>Advanced</summary>
+       <label for="f-dir">Sign-in folder (<code>CLAUDE_CONFIG_DIR</code>)</label><input type="text" id="f-dir" value="${esc(dir)}">
      </details>
-     <div class="buttons"><button data-x>Отмена</button><button data-ok class="primary">Создать</button></div>`,
+     <div class="buttons"><button data-x>Cancel</button><button data-ok class="primary">Create</button></div>`,
     (card, close) => {
       bindColors(card, (c) => (color = c));
       let dirTouched = false;
@@ -508,15 +513,15 @@ async function addAccount() {
       };
       card.querySelector("[data-x]").onclick = close;
       card.querySelector("[data-ok]").onclick = async () => {
-        const name = card.querySelector("#f-name").value.trim() || "Личный";
+        const name = card.querySelector("#f-name").value.trim() || "Personal";
         const rep = await call("add_account", { name, dir: card.querySelector("#f-dir").value, color });
         close();
         await refreshAll();
         const acc = st.accounts[st.accounts.length - 1];
-        const r = await choose(`Аккаунт «${name}» создан`,
-          `<p>Осталось войти. Откроется терминал — войдите <b>другим</b> аккаунтом Claude, не тем, что в «${esc(main?.name || "")}».</p>
-           <details><summary>Подробнее</summary><ul class="report">${rep.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`,
-          [{ label: "Позже", value: false }, { label: "Войти", value: true, cls: "primary" }]);
+        const r = await choose(`Account “${name}” created`,
+          `<p>One step left: sign in. A terminal will open — sign in with a <b>different</b> Claude account, not the one in “${esc(main?.name || "")}”.</p>
+           <details><summary>Details</summary><ul class="report">${rep.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`,
+          [{ label: "Later", value: false }, { label: "Sign in", value: true, cls: "primary" }]);
         if (r) loginFlow(acc.id);
       };
     }
@@ -528,15 +533,15 @@ function editAccount(a) {
   const isDefault = a.id === st.defaultAccount;
   modal(
     `<h3>${esc(a.name)}</h3>
-     <p>${esc(a.email || "Нет входа")}${a.verified ? " ✓" : ""}<br><span class="small">Папка: <code>${esc(a.dir)}</code></span></p>
-     <label for="f-name">Название</label><input type="text" id="f-name" value="${esc(a.name)}">
-     <label>Цвет</label>${colorPicker(color)}
+     <p>${esc(a.email || "Not signed in")}${a.verified ? " ✓" : ""}<br><span class="small">Folder: <code>${esc(a.dir)}</code></span></p>
+     <label for="f-name">Name</label><input type="text" id="f-name" value="${esc(a.name)}">
+     <label>Color</label>${colorPicker(color)}
      <label class="check"><input type="checkbox" id="f-def" ${isDefault ? "checked disabled" : ""}>
-       ${isDefault ? "Основной аккаунт" : "Сделать основным"} — под ним открываются чаты и проекты, для которых аккаунт не выбран</label>
+       ${isDefault ? "Default account" : "Make default"} — chats and projects without a chosen account open under it</label>
      <div class="buttons">
-       ${a.is_default ? "" : `<button data-rm class="danger" style="margin-right:auto">Убрать аккаунт</button>`}
-       <button data-login>Войти заново</button>
-       <button data-x>Отмена</button><button data-ok class="primary">Сохранить</button>
+       ${a.is_default ? "" : `<button data-rm class="danger" style="margin-right:auto">Remove account</button>`}
+       <button data-login>Sign in again</button>
+       <button data-x>Cancel</button><button data-ok class="primary">Save</button>
      </div>`,
     (card, close) => {
       bindColors(card, (c) => (color = c));
@@ -551,9 +556,9 @@ function editAccount(a) {
       const rm = card.querySelector("[data-rm]");
       if (rm) rm.onclick = async () => {
         close();
-        const ok = await choose("Убрать аккаунт?",
-          `<p>«${esc(a.name)}» пропадёт из списка, его чаты и проекты перейдут на основной аккаунт. Папка <code>${esc(a.dir)}</code> и вход в ней останутся на диске.</p>`,
-          [{ label: "Отмена", value: false }, { label: "Убрать", value: true, cls: "danger" }]);
+        const ok = await choose("Remove account?",
+          `<p>“${esc(a.name)}” will be removed from the list, and its chats and projects will move to the default account. The folder <code>${esc(a.dir)}</code> and the sign-in in it stay on disk.</p>`,
+          [{ label: "Cancel", value: false }, { label: "Remove", value: true, cls: "danger" }]);
         if (!ok) return;
         await call("remove_account", { id: a.id });
         refreshAll();
@@ -564,27 +569,27 @@ function editAccount(a) {
 
 $("#add-account").onclick = addAccount;
 
-/* ================================================================== VS Code и первый запуск */
+/* ================================================================== VS Code and first run */
 function renderVscodeStatus() {
   const el = $("#vscode-status");
   if (!connected()) { el.innerHTML = ""; return; }
-  const fromExt = st.claude.source === "vscode" ? " Claude Code запускается из расширения VS Code." : "";
-  el.innerHTML = `<div class="svc-row" title="Чаты в VS Code открываются под аккаунтом, выбранным для чата или проекта.${fromExt}">
+  const fromExt = st.claude.source === "vscode" ? " Claude Code runs from the VS Code extension." : "";
+  el.innerHTML = `<div class="svc-row" title="Chats in VS Code open under the account chosen for the chat or project.${fromExt}">
       <span class="svc-ic ok" aria-hidden="true">✓</span>
-      <span class="svc-main"><b>VS Code</b><span class="svc-sub">подключён</span></span>
-      <button class="link" id="vs-disconnect">отключить</button></div>`;
+      <span class="svc-main"><b>VS Code</b><span class="svc-sub">connected</span></span>
+      <button class="link" id="vs-disconnect">disconnect</button></div>`;
 }
 
-/** Шаги первого запуска: что уже сделано и что дальше. */
+/** First-run steps: what's done and what's next. */
 function setupSteps() {
   const others = st.accounts.filter((a) => !a.is_default);
   const notLogged = st.accounts.find((a) => !a.logged_in);
   const steps = [
-    { done: st.claude.found, text: "Claude Code установлен", btn: `<button class="primary" id="claude-install">Установить Claude Code</button>` },
-    { done: others.length > 0, text: "Второй аккаунт добавлен", why: "без него переключаться не на что", btn: `<button class="primary" data-step="add">Добавить аккаунт</button>` },
-    { done: !notLogged, text: notLogged ? `Вход в «${notLogged.name}»` : "Вход во все аккаунты выполнен", btn: notLogged ? `<button class="primary" data-login-step="${notLogged.id}">Войти</button>` : "" },
+    { done: st.claude.found, text: "Claude Code installed", btn: `<button class="primary" id="claude-install">Install Claude Code</button>` },
+    { done: others.length > 0, text: "Second account added", why: "without it there's nothing to switch to", btn: `<button class="primary" data-step="add">Add account</button>` },
+    { done: !notLogged, text: notLogged ? `Sign in to “${notLogged.name}”` : "Signed in to all accounts", btn: notLogged ? `<button class="primary" data-login-step="${notLogged.id}">Sign in</button>` : "" },
   ];
-  if (hasEditor()) steps.push({ done: connected(), text: "VS Code настроен", why: "чтобы чаты открывались под нужным аккаунтом", btn: `<button class="primary" id="vs-connect">Настроить VS Code</button>` });
+  if (hasEditor()) steps.push({ done: connected(), text: "VS Code set up", why: "so chats open under the right account", btn: `<button class="primary" id="vs-connect">Set up VS Code</button>` });
   return steps;
 }
 
@@ -596,8 +601,8 @@ function renderBanner() {
   b.hidden = !show;
   if (!show) return;
   const first = steps.findIndex((s) => !s.done);
-  b.innerHTML = `<div class="b-head"><b>Настройка: осталось ${left.length} из ${steps.length}</b>
-      ${st.claude.found ? `<button class="link" id="setup-hide">скрыть</button>` : ""}</div>
+  b.innerHTML = `<div class="b-head"><b>Setup: ${left.length} of ${steps.length} left</b>
+      ${st.claude.found ? `<button class="link" id="setup-hide">hide</button>` : ""}</div>
     <ul class="steps-list">${steps.map((s, i) => `<li class="${s.done ? "done" : ""}">
         <span class="mark" aria-hidden="true">${s.done ? "✓" : "○"}</span>
         <span>${esc(s.text)}${!s.done && s.why ? ` <span class="why">— ${esc(s.why)}</span>` : ""}</span>
@@ -608,14 +613,14 @@ async function connectFlow() {
   await call("connect_editors");
   await loadIntegration();
   render();
-  toast("VS Code настроен ✓ Чаты будут открываться под выбранным аккаунтом.");
+  toast("VS Code is set up ✓ Chats will open under the chosen account.");
 }
 
 document.addEventListener("click", async (e) => {
   if (e.target.closest("#claude-install")) {
     await call("install_claude");
-    toast("Установка идёт в терминале. Когда закончится, CC Deck это увидит.");
-    waitFor(async () => { await loadIntegration(); return st.claude.found; }, () => { render(); toast("Claude Code установлен ✓"); }, 600000);
+    toast("Installing in the terminal. CC Deck will notice when it's done.");
+    waitFor(async () => { await loadIntegration(); return st.claude.found; }, () => { render(); toast("Claude Code installed ✓"); }, 600000);
   } else if (e.target.closest("#vs-connect")) {
     await connectFlow();
   } else if (e.target.closest("#setup-hide")) {
@@ -626,9 +631,9 @@ document.addEventListener("click", async (e) => {
   } else if (e.target.closest("[data-login-step]")) {
     loginFlow(e.target.closest("[data-login-step]").dataset.loginStep);
   } else if (e.target.closest("#vs-disconnect")) {
-    const ok = await choose("Отключить VS Code?",
-      `<p>VS Code перестанет учитывать выбор аккаунта: все чаты в нём будут под тем аккаунтом, в который выполнен вход в основном аккаунте.</p>`,
-      [{ label: "Отмена", value: false }, { label: "Отключить", value: true, cls: "danger" }]);
+    const ok = await choose("Disconnect VS Code?",
+      `<p>VS Code will stop using the account you choose: all its chats will run under whichever account the default account is signed in to.</p>`,
+      [{ label: "Cancel", value: false }, { label: "Disconnect", value: true, cls: "danger" }]);
     if (!ok) return;
     await call("disconnect_editors");
     await loadIntegration();
@@ -636,16 +641,16 @@ document.addEventListener("click", async (e) => {
   }
 });
 
-/* ================================================================== смена аккаунта */
+/* ================================================================== changing the account */
 async function setProjectAccount(path, accId) {
-  // основной аккаунт = просто снять привязку
+  // default account = just remove the binding
   await call("set_binding", { path, accountId: accId === st.defaultAccount ? null : accId });
   await loadRuntime();
   render();
 }
 
 async function setChatAccount(s, accId) {
-  // совпадает с аккаунтом проекта — отдельный выбор не нужен
+  // same as the project's account — no separate choice needed
   const same = accId === projectAccount(s.cwd).acc.id;
   await call("set_chat_account", { sessionId: s.id, accountId: same ? null : accId });
   await loadRuntime();
@@ -657,31 +662,31 @@ function accItems(kind, currentId) {
     const peak = usagePeak(a);
     return `<button role="menuitem" data-kind="${kind}" data-acc="${a.id}">
       <span class="dot" style="--c:${a.color}"></span>${esc(a.name)}
-      ${peak != null ? `<span class="pct" title="Израсходовано лимита">${Math.round(peak)}%</span>` : ""}
-      ${a.id === currentId ? `<span class="check-mark" aria-label="выбран">✓</span>` : ""}</button>`;
+      ${peak != null ? `<span class="pct" title="Usage limit used">${Math.round(peak)}%</span>` : ""}
+      ${a.id === currentId ? `<span class="check-mark" aria-label="selected">✓</span>` : ""}</button>`;
   }).join("");
 }
 
-/** Меню метки чата: аккаунт этого чата + возврат «как у проекта» + переход к аккаунту проекта. */
+/** Chat label menu: this chat's account + "same as project" + jump to the project's account. */
 function chatAccountMenu(s, x, y) {
   const { acc, source } = chatAccount(s);
   const proj = projectAccount(s.cwd).acc;
   openMenu(
-    `<div class="menu-head">Открывать этот чат под:</div>${accItems("chat", acc.id)}
-     ${source === "chat" ? `<hr><button role="menuitem" data-kind="reset">↩ Как у проекта (${esc(proj.name)})</button>` : ""}
-     <hr><button role="menuitem" data-kind="project">Изменить аккаунт всего проекта «${esc(baseName(s.cwd))}»…</button>`,
+    `<div class="menu-head">This chat opens under:</div>${accItems("chat", acc.id)}
+     ${source === "chat" ? `<hr><button role="menuitem" data-kind="reset">↩ Same as project (${esc(proj.name)})</button>` : ""}
+     <hr><button role="menuitem" data-kind="project">Change the account for the whole project “${esc(baseName(s.cwd))}”…</button>`,
     x, y,
     async (b) => {
       const k = b.dataset.kind;
       if (k === "chat") {
         if (b.dataset.acc === acc.id) return;
         await setChatAccount(s, b.dataset.acc);
-        toast(`Чат будет открываться под «${accById(b.dataset.acc)?.name}»`);
+        toast(`This chat will open under “${accById(b.dataset.acc)?.name}”`);
       } else if (k === "reset") {
         await call("set_chat_account", { sessionId: s.id, accountId: null });
         await loadRuntime();
         render();
-        toast(`Чат снова открывается как проект — под «${proj.name}»`);
+        toast(`This chat follows the project again — opens under “${proj.name}”`);
       } else if (k === "project") {
         projectAccountMenu(s.cwd, x, y);
       }
@@ -692,13 +697,13 @@ function chatAccountMenu(s, x, y) {
 function projectAccountMenu(path, x, y) {
   const { acc } = projectAccount(path);
   openMenu(
-    `<div class="menu-head">Проект «${esc(baseName(path))}» открывать под:</div>${accItems("project", acc.id)}
-     <div class="menu-note">Действует на все чаты проекта, кроме тех, где аккаунт выбран отдельно.</div>`,
+    `<div class="menu-head">Project “${esc(baseName(path))}” opens under:</div>${accItems("project", acc.id)}
+     <div class="menu-note">Applies to all chats in the project, except those with their own account.</div>`,
     x, y,
     async (b) => {
       if (!b.dataset.acc || b.dataset.acc === acc.id) return;
       await setProjectAccount(path, b.dataset.acc);
-      toast(`Проект «${baseName(path)}» теперь открывается под «${accById(b.dataset.acc)?.name}»`);
+      toast(`Project “${baseName(path)}” now opens under “${accById(b.dataset.acc)?.name}”`);
     }
   );
 }
@@ -707,13 +712,13 @@ function chip(acc, source, attrs) {
   const label = source === "default" ? "" : SOURCE_LABEL[source] || "";
   const peak = usagePeak(acc);
   const low = peak != null && peak >= LIMIT_WARN;
-  const limit = low ? (peak >= 100 ? " Лимит аккаунта исчерпан." : ` У аккаунта осталось ${Math.max(0, 100 - Math.round(peak))}% лимита.`) : "";
-  const why = source ? `Откроется под «${acc?.name}» — ${SOURCE_WHY[source]}.${limit} Нажмите, чтобы сменить.` : "Нажмите, чтобы сменить";
+  const limit = low ? (peak >= 100 ? " The account's usage limit is used up." : ` The account has ${Math.max(0, 100 - Math.round(peak))}% of its usage limit left.`) : "";
+  const why = source ? `Opens under “${acc?.name}” — ${SOURCE_WHY[source]}.${limit} Click to change.` : "Click to change";
   return `<button class="chip ${source === "chat" ? "own" : ""} ${source === "default" ? "def" : ""} ${low ? "low" : ""}" style="--c:${acc?.color}" ${attrs} title="${esc(why)}" aria-label="${esc(why)}" aria-haspopup="menu">
     <span class="dot"></span><span class="chip-name">${esc(acc?.name || "")}</span>${label ? `<span class="src">· ${label}</span>` : ""}${low ? `<span class="chip-warn" aria-hidden="true">${peak >= 100 ? "⛔" : "⚠"}</span>` : ""}<span class="caret">▾</span></button>`;
 }
 
-/** Одно предупреждение о лимитах над списком вместо значка в каждой строке. */
+/** One usage-limit warning above the list instead of an icon in every row. */
 function limitNotice(list) {
   const used = new Set(list.filter((s) => s.cwd_exists).map((s) => chatAccount(s).acc?.id));
   const low = st.accounts.filter((a) => used.has(a.id) && (usagePeak(a) ?? 0) >= LIMIT_WARN);
@@ -723,27 +728,27 @@ function limitNotice(list) {
     const alt = st.accounts.filter((x) => x.id !== a.id && x.logged_in).sort((x, y) => (usagePeak(x) ?? 0) - (usagePeak(y) ?? 0))[0];
     const altOk = alt && (usagePeak(alt) ?? 0) < LIMIT_WARN;
     return `<div class="limit-note" style="--c:${a.color}"><span class="dot"></span>
-      <span>${peak >= 100 ? `У «${esc(a.name)}» лимит исчерпан` : `У «${esc(a.name)}» осталось ${Math.max(0, 100 - Math.round(peak))}% лимита`} — ${esc(untilText(peakResets(a)))}.
-      ${altOk ? `При открытии чата CC Deck предложит «${esc(alt.name)}».` : ""}</span></div>`;
+      <span>${peak >= 100 ? `“${esc(a.name)}” has used up its usage limit` : `“${esc(a.name)}” has ${Math.max(0, 100 - Math.round(peak))}% of its usage limit left`} — ${esc(untilText(peakResets(a)))}.
+      ${altOk ? `When you open a chat, CC Deck will suggest “${esc(alt.name)}”.` : ""}</span></div>`;
   }).join("");
 }
 
-/** Заголовок группы по дате: Сегодня / Вчера / На этой неделе / В этом месяце / Раньше. */
+/** Date group heading: Today / Yesterday / This week / This month / Earlier. */
 function dayGroup(ms) {
   const d0 = new Date(); d0.setHours(0, 0, 0, 0);
   const t = d0.getTime();
-  if (ms >= t) return "Сегодня";
-  if (ms >= t - 864e5) return "Вчера";
-  if (ms >= t - 6 * 864e5) return "На этой неделе";
-  if (ms >= t - 30 * 864e5) return "В этом месяце";
-  return "Раньше";
+  if (ms >= t) return "Today";
+  if (ms >= t - 864e5) return "Yesterday";
+  if (ms >= t - 6 * 864e5) return "This week";
+  if (ms >= t - 30 * 864e5) return "This month";
+  return "Earlier";
 }
 
-/* ================================================================== открыть чат */
-/** Проверки перед запуском: свежие лимиты, лимит, уже открытая вкладка. Возвращает аккаунт или false. */
+/* ================================================================== opening a chat */
+/** Checks before launch: fresh usage limits, the limit itself, an already open tab. Returns the account or false. */
 async function preflight(s, path) {
   let acc = s ? chatAccount(s).acc : projectAccount(path).acc;
-  // лимиты устарели — тихо проверить (сервер сам не даст спрашивать чаще раза в минуту)
+  // usage limits are stale — check quietly (the server won't allow asking more than once a minute anyway)
   if (acc.logged_in && (!acc.usage?.fetched_ms || Date.now() - acc.usage.fetched_ms > USAGE_STALE_MS)) {
     await refreshUsage(acc.id, true);
     acc = accById(acc.id) || acc;
@@ -754,18 +759,18 @@ async function preflight(s, path) {
     const alt = others.sort((a, b) => (usagePeak(a) ?? 0) - (usagePeak(b) ?? 0))[0];
     const altPeak = alt ? usagePeak(alt) ?? 0 : null;
     if (alt && altPeak >= LIMIT_OFFER) {
-      const ok = await choose("Лимит почти исчерпан у обоих аккаунтов",
-        `<p>«${esc(acc.name)}» — ${Math.round(peak)}%, ${esc(untilText(peakResets(acc)))}.<br>«${esc(alt.name)}» — ${Math.round(altPeak)}%, ${esc(untilText(peakResets(alt)))}.</p>`,
-        [{ label: "Отмена", value: false }, { label: `Открыть под «${acc.name}»`, value: true, cls: "primary" }]);
+      const ok = await choose("Usage limit almost used up on both accounts",
+        `<p>“${esc(acc.name)}” — ${Math.round(peak)}%, ${esc(untilText(peakResets(acc)))}.<br>“${esc(alt.name)}” — ${Math.round(altPeak)}%, ${esc(untilText(peakResets(alt)))}.</p>`,
+        [{ label: "Cancel", value: false }, { label: `Open under “${acc.name}”`, value: true, cls: "primary" }]);
       if (!ok) return false;
     } else if (alt) {
-      const r = await choose(`У «${acc.name}» израсходовано ${Math.round(peak)}%`,
-        `<p>Лимит ${esc(untilText(peakResets(acc)))}. У «${esc(alt.name)}» — ${Math.round(altPeak)}%.</p>
-         <p>${s ? "Продолжить этот чат" : "Начать чат"} под «${esc(alt.name)}»? Переписка сохранится.</p>`,
-        [{ label: "Отмена", value: null }, { label: `Оставить «${acc.name}»`, value: "keep" },
-         { label: `Открыть под «${alt.name}»`, value: "switch", cls: "primary" }],
-        s ? `Чат запомнит «${esc(alt.name)}». Вернуть можно в метке аккаунта у чата.`
-          : `Проект запомнит «${esc(alt.name)}» — новые чаты тоже пойдут под ним.`);
+      const r = await choose(`“${acc.name}” has used ${Math.round(peak)}%`,
+        `<p>The limit ${esc(untilText(peakResets(acc)))}. “${esc(alt.name)}” is at ${Math.round(altPeak)}%.</p>
+         <p>${s ? "Continue this chat" : "Start the chat"} under “${esc(alt.name)}”? The conversation is kept.</p>`,
+        [{ label: "Cancel", value: null }, { label: `Keep “${acc.name}”`, value: "keep" },
+         { label: `Open under “${alt.name}”`, value: "switch", cls: "primary" }],
+        s ? `The chat will remember “${esc(alt.name)}”. You can change it back from the chat's account label.`
+          : `The project will remember “${esc(alt.name)}” — new chats will use it too.`);
       if (!r) return false;
       if (r === "switch") {
         if (s) await setChatAccount(s, alt.id);
@@ -777,9 +782,9 @@ async function preflight(s, path) {
   const run = s && st.running.find((r) => r.session_id === s.id);
   const runAcc = run && runAccount(run);
   if (run && runAcc.acc?.id !== acc.id) {
-    const r = await choose("Чат уже открыт",
-      `<p>Этот чат сейчас идёт под «${esc(runName(runAcc))}». Чтобы он продолжился под «${esc(acc.name)}», закройте его вкладку в VS Code (или окно терминала) и нажмите «Открыть» ещё раз.</p>`,
-      [{ label: "Понятно, закрою вкладку", value: false }, { label: `Перейти к вкладке (останется «${runName(runAcc)}»)`, value: true }]);
+    const r = await choose("This chat is already open",
+      `<p>This chat is currently running under “${esc(runName(runAcc))}”. To continue it under “${esc(acc.name)}”, close its tab in VS Code (or its terminal window) and click “Open” again.</p>`,
+      [{ label: "Got it, I'll close the tab", value: false }, { label: `Go to the tab (stays on “${runName(runAcc)}”)`, value: true }]);
     if (!r) return false;
   }
   return acc;
@@ -787,10 +792,10 @@ async function preflight(s, path) {
 
 async function ensureConnected() {
   if (connected() || !hasEditor()) return true;
-  const r = await choose("Сначала настроить VS Code?",
-    `<p>Без этого VS Code не знает, какой аккаунт вы выбрали, и откроет чат под основным аккаунтом.</p>`,
-    [{ label: "Отмена", value: null }, { label: "Открыть так", value: "skip" },
-     { label: "Настроить и открыть", value: "connect", cls: "primary" }]);
+  const r = await choose("Set up VS Code first?",
+    `<p>Without this, VS Code doesn't know which account you chose and will open the chat under the default account.</p>`,
+    [{ label: "Cancel", value: null }, { label: "Open anyway", value: "skip" },
+     { label: "Set up and open", value: "connect", cls: "primary" }]);
   if (!r) return false;
   if (r === "connect") await connectFlow();
   return true;
@@ -802,21 +807,21 @@ async function openChat(s) {
   const acc = await preflight(s);
   if (!acc) return;
   await call("open_chat", { folder: s.cwd, sessionId: s.id });
-  toast(`Открываю чат в VS Code под «${acc.name}»`);
+  toast(`Opening the chat in VS Code under “${acc.name}”`);
 }
 
 async function openTerminal(s) {
   const acc = await preflight(s);
   if (!acc) return;
   await call("resume_session", { sessionId: s.id, accountId: acc.id });
-  toast(`Чат открыт в терминале под «${acc.name}»`);
+  toast(`Chat opened in the terminal under “${acc.name}”`);
 }
 
-/* ================================================================== новый чат / проект */
+/* ================================================================== new chat / project */
 let homeDir = "";
 invoke("home_dir").then((h) => (homeDir = h)).catch(() => {});
 
-/** Папка, в которой обычно лежат проекты: последняя выбранная или родитель самого свежего проекта. */
+/** The folder where projects usually live: the last one chosen, or the parent of the most recent project. */
 function projectsParent() {
   const saved = store.get("ccdeck-projects-parent");
   if (saved) return saved;
@@ -828,12 +833,12 @@ function projectsParent() {
 }
 
 /**
- * Окно «Новый чат»: аккаунт + где (без проекта / папка / новый проект) + где открыть.
- * opts.accId — выбранный аккаунт, opts.folder — папка проекта.
+ * "New chat" dialog: account + where (no project / folder / new project) + where to open.
+ * opts.accId — preselected account, opts.folder — project folder.
  */
 function newChatDialog(opts = {}) {
   const logged = st.accounts.filter((a) => a.logged_in);
-  if (!logged.length) return toast("Сначала войдите хотя бы в один аккаунт", true);
+  if (!logged.length) return toast("Sign in to at least one account first", true);
   const ed = hasEditor();
   const s = {
     acc: (accById(opts.accId)?.logged_in && opts.accId) || (opts.folder && projectAccount(opts.folder).acc.id) || defAcc()?.id,
@@ -846,22 +851,22 @@ function newChatDialog(opts = {}) {
   if (!logged.some((a) => a.id === s.acc)) s.acc = logged[0].id;
   const recent = projectsOf(st.sessions).filter((p) => p.exists).slice(0, 30);
 
-  modal(`<h3>Новый чат</h3>
-    <label>Аккаунт</label><div class="picks" id="nc-acc"></div>
-    <label>Где</label>
-    <div class="segs wide-segs" role="group" aria-label="Где начать чат">
-      <button class="seg" data-where="none">Без проекта</button>
-      <button class="seg" data-where="folder">В проекте</button>
-      <button class="seg" data-where="new">Новый проект</button>
+  modal(`<h3>New chat</h3>
+    <label>Account</label><div class="picks" id="nc-acc"></div>
+    <label>Where</label>
+    <div class="segs wide-segs" role="group" aria-label="Where to start the chat">
+      <button class="seg" data-where="none">No project</button>
+      <button class="seg" data-where="folder">In a project</button>
+      <button class="seg" data-where="new">New project</button>
     </div>
     <div id="nc-where"></div>
-    <div id="nc-open-wrap"><label>Открыть</label>
-      <div class="segs" role="group" aria-label="Где открыть">
-        ${ed ? `<button class="seg" data-open="editor">В VS Code</button>` : ""}
-        <button class="seg" data-open="term">В терминале</button>
+    <div id="nc-open-wrap"><label>Open</label>
+      <div class="segs" role="group" aria-label="Where to open">
+        ${ed ? `<button class="seg" data-open="editor">In VS Code</button>` : ""}
+        <button class="seg" data-open="term">In terminal</button>
       </div></div>
     <p class="small" id="nc-note"></p>
-    <div class="buttons"><button data-x>Отмена</button><button data-ok class="primary">Начать чат</button></div>`,
+    <div class="buttons"><button data-x>Cancel</button><button data-ok class="primary">Start chat</button></div>`,
   (card, close) => {
     const q = (sel) => card.querySelector(sel);
     const readInputs = () => {
@@ -876,7 +881,7 @@ function newChatDialog(opts = {}) {
       q("#nc-acc").innerHTML = st.accounts.map((a) => {
         const peak = usagePeak(a);
         const hot = peak != null && peak >= LIMIT_WARN;
-        return `<button class="pick" style="--c:${a.color}" data-acc="${a.id}" aria-pressed="${a.id === s.acc}" ${a.logged_in ? "" : "disabled title=\"Нет входа\""}>
+        return `<button class="pick" style="--c:${a.color}" data-acc="${a.id}" aria-pressed="${a.id === s.acc}" ${a.logged_in ? "" : "disabled title=\"Not signed in\""}>
           <span class="dot"></span>${esc(a.name)}${peak != null ? `<span class="pct ${hot ? "hot" : ""}">${Math.round(peak)}%</span>` : ""}</button>`;
       }).join("");
     };
@@ -887,18 +892,18 @@ function newChatDialog(opts = {}) {
       });
       const box = q("#nc-where");
       if (s.where === "none") {
-        box.innerHTML = `<p class="small">Обычный чат в домашней папке — для вопросов, не связанных с проектом. Открывается в терминале.</p>`;
+        box.innerHTML = `<p class="small">A plain chat in your home folder — for questions not tied to a project. Opens in the terminal.</p>`;
       } else if (s.where === "folder") {
-        box.innerHTML = `<label for="nc-folder">Папка проекта</label>
-          <div class="path-row"><input type="text" id="nc-folder" list="nc-recent" value="${esc(s.folder)}" placeholder="Путь к папке" autocomplete="off">
-          <button data-pick="folder">Выбрать…</button></div>
+        box.innerHTML = `<label for="nc-folder">Project folder</label>
+          <div class="path-row"><input type="text" id="nc-folder" list="nc-recent" value="${esc(s.folder)}" placeholder="Folder path" autocomplete="off">
+          <button data-pick="folder">Choose…</button></div>
           <datalist id="nc-recent">${recent.map((p) => `<option value="${esc(p.cwd)}">`).join("")}</datalist>`;
       } else {
-        box.innerHTML = `<label for="nc-name">Название проекта</label>
+        box.innerHTML = `<label for="nc-name">Project name</label>
           <input type="text" id="nc-name" value="${esc(s.name)}" placeholder="my-project" autocomplete="off">
-          <label for="nc-parent">Где создать папку</label>
+          <label for="nc-parent">Create the folder in</label>
           <div class="path-row"><input type="text" id="nc-parent" value="${esc(s.parent)}" autocomplete="off">
-          <button data-pick="parent">Выбрать…</button></div>`;
+          <button data-pick="parent">Choose…</button></div>`;
       }
       q("#nc-open-wrap").hidden = s.where === "none";
       box.querySelectorAll("input").forEach((i) => (i.oninput = () => { readInputs(); renderNote(); }));
@@ -912,14 +917,14 @@ function newChatDialog(opts = {}) {
       const acc = accById(s.acc);
       const peak = usagePeak(acc);
       let t = "";
-      if (peak != null && peak >= LIMIT_OFFER) t += `У «${esc(acc.name)}» израсходовано ${Math.round(peak)}% лимита. `;
-      if (s.where === "new" && s.name.trim()) t += `Будет создана папка <code>${esc(newPath())}</code>. `;
+      if (peak != null && peak >= LIMIT_OFFER) t += `“${esc(acc.name)}” has used ${Math.round(peak)}% of its usage limit. `;
+      if (s.where === "new" && s.name.trim()) t += `This will create the folder <code>${esc(newPath())}</code>. `;
       if (s.where === "folder" && s.folder && s.open === "editor") {
         const pa = projectAccount(s.folder).acc;
-        if (pa.id !== s.acc) t += `Проект запомнит «${esc(acc.name)}» (сейчас «${esc(pa.name)}») — VS Code открывает чаты под аккаунтом проекта.`;
+        if (pa.id !== s.acc) t += `The project will remember “${esc(acc.name)}” (currently “${esc(pa.name)}”) — VS Code opens chats under the project's account.`;
       }
       if (s.where === "new" && s.open === "editor" || s.where === "folder" && s.open === "editor") {
-        if (!connected()) t += " VS Code ещё не настроен — CC Deck предложит настроить.";
+        if (!connected()) t += " VS Code isn't set up yet — CC Deck will offer to set it up.";
       }
       q("#nc-note").innerHTML = t;
     };
@@ -955,33 +960,33 @@ function newChatDialog(opts = {}) {
           store.set("ccdeck-new-where", s.where === "new" ? "folder" : s.where);
           if (s.where !== "none") store.set("ccdeck-new-open", s.open);
         }
-      } catch { /* сообщение уже показано */ }
+      } catch { /* the message has already been shown */ }
       ok.disabled = false;
     };
   });
 }
 
-/** Запустить чат по выбору из окна. true — запущен (окно закрыто). */
+/** Start a chat from the dialog's choices. true — started (dialog closed). */
 async function startNewChat(s, close) {
   const acc = accById(s.acc);
   if (s.where === "none") {
     close();
     await call("new_session", { cwd: homeDir, accountId: acc.id, continueLast: false });
-    toast(`Новый чат под «${acc.name}» открыт в терминале`);
+    toast(`New chat under “${acc.name}” opened in the terminal`);
     return true;
   }
   let path;
   if (s.where === "folder") {
-    if (!s.folder) { toast("Укажите папку проекта", true); return false; }
+    if (!s.folder) { toast("Enter a project folder", true); return false; }
     path = s.folder;
   } else {
-    if (!s.name.trim()) { toast("Укажите название проекта", true); return false; }
+    if (!s.name.trim()) { toast("Enter a project name", true); return false; }
     path = await call("create_project", { parent: s.parent, name: s.name });
     store.set("ccdeck-projects-parent", s.parent);
   }
   close();
-  // новому проекту всегда запоминаем аккаунт; существующему — только когда открываем в VS Code
-  // (VS Code берёт аккаунт по проекту, терминалу аккаунт передаётся напрямую)
+  // a new project always remembers the account; an existing one only when opened in VS Code
+  // (VS Code picks the account by project; the terminal gets the account passed directly)
   const bind = s.where === "new" ? !projectAccount(path).bound || projectAccount(path).acc.id !== acc.id
     : s.open === "editor" && projectAccount(path).acc.id !== acc.id;
   if (bind) await setProjectAccount(path, acc.id);
@@ -989,24 +994,24 @@ async function startNewChat(s, close) {
   if (s.open === "editor") {
     if (!(await ensureConnected())) return true;
     await call("open_chat", { folder: path, sessionId: null });
-    toast(`${s.where === "new" ? `Проект «${name}» создан. ` : ""}Открываю новый чат в VS Code под «${acc.name}»`);
+    toast(`${s.where === "new" ? `Project “${name}” created. ` : ""}Opening a new chat in VS Code under “${acc.name}”`);
   } else {
     await call("new_session", { cwd: path, accountId: acc.id, continueLast: false });
-    toast(`${s.where === "new" ? `Проект «${name}» создан. ` : ""}Новый чат в «${name}» под «${acc.name}» открыт в терминале`);
+    toast(`${s.where === "new" ? `Project “${name}” created. ` : ""}New chat in “${name}” under “${acc.name}” opened in the terminal`);
   }
   return true;
 }
 
 $("#new-chat").onclick = () => newChatDialog(st.project ? { folder: st.project } : {});
 
-/** «VS Code ▸» у проекта: выбрать аккаунт (проект его запомнит) и открыть папку. */
+/** "VS Code ▸" on a project: choose an account (the project remembers it) and open the folder. */
 function openProjectMenu(path, x, y) {
   const { acc } = projectAccount(path);
   const app = defaultApp();
   openMenu(
-    `<div class="menu-head">Открыть «${esc(baseName(path))}» в ${esc(app?.name || "редакторе")} под:</div>${accItems("open", acc.id)}
-     ${(st.apps || []).length > 1 ? `<hr><button role="menuitem" data-switch-app>Другой редактор: ${esc(app?.name || "")} ▸</button>` : ""}
-     <div class="menu-note">Проект запомнит этот аккаунт — новые чаты тоже пойдут под ним. Все прежние чаты останутся.</div>`,
+    `<div class="menu-head">Open “${esc(baseName(path))}” in ${esc(app?.name || "the editor")} under:</div>${accItems("open", acc.id)}
+     ${(st.apps || []).length > 1 ? `<hr><button role="menuitem" data-switch-app>Other editor: ${esc(app?.name || "")} ▸</button>` : ""}
+     <div class="menu-note">The project will remember this account — new chats will use it too. All existing chats stay.</div>`,
     x, y,
     async (b) => {
       if (b.dataset.switchApp != null) return editorMenu(x, y, () => openProjectMenu(path, x, y));
@@ -1017,7 +1022,7 @@ function openProjectMenu(path, x, y) {
 
 async function openProject(path, accId, appId = null) {
   const app = (st.apps || []).find((a) => a.id === appId) || defaultApp();
-  if (!app) return toast("Не найден ни один редактор (VS Code, Zed, WebStorm…)", true);
+  if (!app) return toast("No editor found (VS Code, Zed, WebStorm…)", true);
   if (app.kind === "vscode" && !(await ensureConnected())) return;
   const changed = accId !== projectAccount(path).acc.id;
   if (changed) await setProjectAccount(path, accId);
@@ -1029,14 +1034,14 @@ async function openProject(path, accId, appId = null) {
   }).length;
   const opened = await call("open_in_editor", { editorId: app.id, folder: path });
   const warn = opened.kind !== "vscode" && opened.running
-    ? ` ${opened.name} уже был запущен — Claude в нём работает под аккаунтом, с которым его открыли. Чтобы сменить, закройте ${opened.name} и откройте проект отсюда снова.`
-    : stale ? ` Уже открытые вкладки чатов (${stale}) работают под прежним аккаунтом — закройте их и откройте заново.` : "";
-  toast(`«${baseName(path)}» открыт в ${opened.name} под «${acc?.name}».${changed ? " Теперь это аккаунт проекта." : ""}${warn}`, !!(opened.kind !== "vscode" && opened.running));
-  st.apps = null; loadIntegration(); // обновить «запущен»
+    ? ` ${opened.name} was already running — Claude in it uses the account it was opened with. To switch, close ${opened.name} and open the project from here again.`
+    : stale ? ` Chat tabs that are already open (${stale}) keep the previous account — close and reopen them.` : "";
+  toast(`“${baseName(path)}” opened in ${opened.name} under “${acc?.name}”.${changed ? " This is now the project's account." : ""}${warn}`, !!(opened.kind !== "vscode" && opened.running));
+  st.apps = null; loadIntegration(); // refresh "running"
 }
 
-/* ================================================================== проекты */
-/** Папка проекта для группировки: рабочие копии <проект>/.claude/worktrees/<имя> относятся к проекту. */
+/* ================================================================== projects */
+/** Project folder for grouping: worktrees <project>/.claude/worktrees/<name> belong to the project. */
 function projectRoot(cwd) {
   const m = String(cwd || "").match(/^(.*?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+/i);
   return m ? m[1] : cwd;
@@ -1060,7 +1065,7 @@ function projectsOf(list) {
 }
 
 function renderProjects() {
-  if (!st.loaded) { $("#projects").innerHTML = `<div class="muted small" style="padding:4px 8px">Загружаю…</div>`; return; }
+  if (!st.loaded) { $("#projects").innerHTML = `<div class="muted small" style="padding:4px 8px">Loading…</div>`; return; }
   let ps = projectsOf(st.sessions);
   if (st.hideMissing) ps = ps.filter((p) => p.exists);
   const cur = st.project && normPath(st.project);
@@ -1071,15 +1076,15 @@ function renderProjects() {
   const row = (p) => {
     const { acc, bound } = projectAccount(p.cwd);
     return `<div class="proj ${cur === normPath(p.cwd) ? "active" : ""}" role="listitem" tabindex="0" data-cwd="${esc(p.cwd)}"
-        aria-label="Проект ${esc(baseName(p.cwd))}, чатов: ${p.n}${bound ? ", аккаунт " + esc(acc.name) : ""}">
-      <span class="pname" title="${esc(p.cwd)}${p.worktrees?.size ? ` — и ${p.worktrees.size} рабочих копий (.claude/worktrees)` : ""}">${esc(baseName(p.cwd))}</span>
-      ${bound ? `<span class="pacc" title="Аккаунт проекта"><span class="dot" style="--c:${acc.color}"></span>${esc(acc.name)}</span>` : ""}
+        aria-label="Project ${esc(baseName(p.cwd))}, ${countOf(p.n, "chat")}${bound ? ", account " + esc(acc.name) : ""}">
+      <span class="pname" title="${esc(p.cwd)}${p.worktrees?.size ? ` — and ${countOf(p.worktrees.size, "worktree")} (.claude/worktrees)` : ""}">${esc(baseName(p.cwd))}</span>
+      ${bound ? `<span class="pacc" title="Project account"><span class="dot" style="--c:${acc.color}"></span>${esc(acc.name)}</span>` : ""}
       <span class="n" aria-hidden="true">${p.n}</span>
       ${p.exists && hasApps() ? `<button class="proj-open" data-open-proj="${esc(p.cwd)}" aria-haspopup="menu"
-          title="Открыть проект в ${esc(defaultApp()?.name || "редакторе")} под выбранным аккаунтом">${esc(defaultApp()?.name || "Открыть")} ▸</button>` : ""}</div>`;
+          title="Open the project in ${esc(defaultApp()?.name || "an editor")} under the chosen account">${esc(defaultApp()?.name || "Open")} ▸</button>` : ""}</div>`;
   };
-  $("#projects").innerHTML = (main.map(row).join("") || `<div class="muted small" style="padding:4px 8px">Проектов пока нет</div>`)
-    + (temp.length ? `<details class="proj-group" ${open ? "open" : ""}><summary title="Временные папки чатов приложения Claude">Временные папки <span class="n">${temp.length}</span></summary>${temp.map(row).join("")}</details>` : "");
+  $("#projects").innerHTML = (main.map(row).join("") || `<div class="muted small" style="padding:4px 8px">No projects yet</div>`)
+    + (temp.length ? `<details class="proj-group" ${open ? "open" : ""}><summary title="Temporary folders for Claude app chats">Temporary folders <span class="n">${temp.length}</span></summary>${temp.map(row).join("")}</details>` : "");
   $("#projects .proj-group")?.addEventListener("toggle", (e) => store.set("ccdeck-temp-open", e.target.open ? "1" : "0"));
 }
 
@@ -1115,16 +1120,16 @@ function renderProjectBar() {
   bar.innerHTML = `
     <div class="pb-row">
       <span class="path" title="${esc(st.project)}"><b>${esc(baseName(st.project))}</b><span class="muted"> ${esc(st.project)}</span></span>
-      <button class="icon-btn" data-open title="Открыть папку" aria-label="Открыть папку проекта">📂</button>
-      <button class="icon-btn" data-clear title="Все проекты (Esc)" aria-label="Закрыть проект, показать все">✕</button>
+      <button class="icon-btn" data-open title="Open folder" aria-label="Open project folder">📂</button>
+      <button class="icon-btn" data-clear title="All projects (Esc)" aria-label="Close project and show all">✕</button>
     </div>
     <div class="pb-row">
-      <span class="muted">Аккаунт проекта:</span>
+      <span class="muted">Project account:</span>
       ${chip(acc, bound ? "project" : "default", "data-projchip")}
       ${window.memoryBadge?.(st.project) || ""}
       <span class="spacer"></span>
-      ${hasApps() ? `<span class="split-btn"><button class="primary" data-openproj>Открыть в ${esc(defaultApp().name)}</button><button class="primary" data-appmenu aria-haspopup="menu" title="Выбрать редактор" aria-label="Выбрать редактор">▾</button></span>` : ""}
-      <button data-newmenu>Новый чат…</button>
+      ${hasApps() ? `<span class="split-btn"><button class="primary" data-openproj>Open in ${esc(defaultApp().name)}</button><button class="primary" data-appmenu aria-haspopup="menu" title="Choose editor" aria-label="Choose editor">▾</button></span>` : ""}
+      <button data-newmenu>New chat…</button>
     </div>`;
 }
 
@@ -1140,7 +1145,7 @@ $("#project-bar").addEventListener("click", (e) => {
   else if (b.dataset.newmenu != null) newChatDialog({ folder: st.project });
 });
 
-/* ================================================================== фильтры и список чатов */
+/* ================================================================== filters and chat list */
 function renderFilters() {
   document.querySelectorAll(".seg[data-show]").forEach((b) => {
     b.classList.toggle("on", b.dataset.show === st.show);
@@ -1148,7 +1153,7 @@ function renderFilters() {
   });
   const a = st.accFilter && accById(st.accFilter);
   $("#acc-filter").innerHTML = a
-    ? `<button class="filter-chip" style="--c:${a.color}" data-clear-acc title="Сбросить фильтр">открытые под «${esc(a.name)}» <span aria-hidden="true">×</span></button>`
+    ? `<button class="filter-chip" style="--c:${a.color}" data-clear-acc title="Clear filter">open under “${esc(a.name)}” <span aria-hidden="true">×</span></button>`
     : "";
 }
 document.querySelector(".segs").addEventListener("click", (e) => {
@@ -1186,14 +1191,14 @@ function filtered() {
 const LIMIT = 300;
 
 function emptyState() {
-  if (!st.loaded) return `<div class="empty">Загружаю чаты…</div>`;
-  if (!st.sessions.length) return `<div class="empty">Чатов пока нет.<br>Начните чат в VS Code или терминале — он появится здесь.</div>`;
-  if (st.show === "open" || st.accFilter) return `<div class="empty">Сейчас нет открытых чатов${st.accFilter ? ` под «${esc(accById(st.accFilter)?.name)}»` : ""}.</div>`;
+  if (!st.loaded) return `<div class="empty">Loading chats…</div>`;
+  if (!st.sessions.length) return `<div class="empty">No chats yet.<br>Start a chat in VS Code or the terminal and it will show up here.</div>`;
+  if (st.show === "open" || st.accFilter) return `<div class="empty">No open chats right now${st.accFilter ? ` under “${esc(accById(st.accFilter)?.name)}”` : ""}.</div>`;
   if (st.q.trim() && !st.deepIds) {
-    return `<div class="empty">В названиях, запросах и путях ничего нет по «${esc(st.q.trim())}».<br>
-      <button class="primary" data-deep-now>Искать в тексте переписки</button></div>`;
+    return `<div class="empty">Nothing found in titles, prompts or paths for “${esc(st.q.trim())}”.<br>
+      <button class="primary" data-deep-now>Search message text</button></div>`;
   }
-  return `<div class="empty">Ничего не найдено.</div>`;
+  return `<div class="empty">Nothing found.</div>`;
 }
 
 function renderList() {
@@ -1204,8 +1209,8 @@ function renderList() {
 
   let head = "";
   if (st.deepIds) {
-    head = `<div class="list-note">Найдено в переписке по «${esc(st.deepQuery)}»: ${st.deepIds.size}
-      · <button class="link" id="clear-deep">сбросить</button></div>`;
+    head = `<div class="list-note">Found in messages for “${esc(st.deepQuery)}”: ${st.deepIds.size}
+      · <button class="link" id="clear-deep">clear</button></div>`;
   }
 
   if (!list.length) {
@@ -1226,25 +1231,25 @@ function renderList() {
         <div class="title" title="${esc(title)}">${hl(title)}</div>
         <div class="actions">
           ${s.cwd_exists ? `${chip(acc, source, "data-chip")}
-            <button class="go" data-go title="${ed ? "Открыть в VS Code (Enter)" : "Открыть в терминале (Enter)"}">Открыть</button>` : ""}
-          <button class="icon-btn" data-more title="Ещё" aria-label="Ещё действия с чатом" aria-haspopup="menu">⋯</button>
+            <button class="go" data-go title="${ed ? "Open in VS Code (Enter)" : "Open in terminal (Enter)"}">Open</button>` : ""}
+          <button class="icon-btn" data-more title="More" aria-label="More chat actions" aria-haspopup="menu">⋯</button>
         </div>
         <div class="meta">
           <a href="#" data-proj="${esc(projectRoot(s.cwd) || "")}" title="${esc(s.cwd || "")}">${hl(baseName(s.cwd))}</a>
-          <span title="${new Date(s.modified_ms).toLocaleString("ru-RU")}">${ago(s.modified_ms)}</span>
+          <span title="${new Date(s.modified_ms).toLocaleString("en-US")}">${ago(s.modified_ms)}</span>
           ${s.git_branch ? `<span>⎇ ${hl(s.git_branch)}</span>` : ""}
-          ${run ? `<span class="badge live" title="Чат сейчас открыт${run.entrypoint === "claude-desktop" ? " в приложении Claude" : ""}"><span class="pulse">●</span> открыт · ${esc(runName(runAcc))}</span>` : ""}
-          ${!run && desk ? `<span class="badge" title="Чат из приложения Claude; под этим аккаунтом он шёл последний раз">приложение Claude · ${esc(runName(desk))}</span>` : ""}
-          ${!s.cwd_exists ? `<span class="badge missing">папки проекта нет</span>` : ""}
+          ${run ? `<span class="badge live" title="This chat is open now${run.entrypoint === "claude-desktop" ? " in the Claude app" : ""}"><span class="pulse">●</span> open · ${esc(runName(runAcc))}</span>` : ""}
+          ${!run && desk ? `<span class="badge" title="Chat from the Claude app; this is the account it last ran under">Claude app · ${esc(runName(desk))}</span>` : ""}
+          ${!s.cwd_exists ? `<span class="badge missing">project folder missing</span>` : ""}
         </div>
         ${prompt ? `<div class="prompt" title="${esc(prompt)}">${hl(prompt)}</div>` : ""}
       </div>`;
-    }).join("") + (list.length > LIMIT ? `<div class="empty">Показаны первые ${LIMIT} из ${list.length}. Уточните поиск.</div>` : "");
+    }).join("") + (list.length > LIMIT ? `<div class="empty">Showing the first ${LIMIT} of ${list.length}. Refine your search.</div>` : "");
   }
   const total = st.sessions.length - hidden;
-  const shown = list.length === total ? `${total} чатов` : `${list.length} из ${total}`;
-  $("#count").innerHTML = !st.loaded ? "загрузка…"
-    : esc(shown) + (hidden && st.hideMissing ? ` · <button class="link" id="show-hidden" title="Показать чаты удалённых проектов">${hidden} скрыто</button>` : "");
+  const shown = list.length === total ? countOf(total, "chat") : `${list.length} of ${total}`;
+  $("#count").innerHTML = !st.loaded ? "loading…"
+    : esc(shown) + (hidden && st.hideMissing ? ` · <button class="link" id="show-hidden" title="Show chats from deleted projects">${hidden} hidden</button>` : "");
 }
 
 $("#list").addEventListener("click", (e) => {
@@ -1275,10 +1280,10 @@ $("#list").addEventListener("contextmenu", (e) => {
   sessionMenu(s, e.clientX, e.clientY);
 });
 
-/* ================================================================== меню */
+/* ================================================================== menus */
 let menuReturn = null;
-let menuOpener = null;   // кнопка, которая открыла меню
-let skipOpen = false;    // повторный клик по той же кнопке — закрыть, а не открыть снова
+let menuOpener = null;   // the button that opened the menu
+let skipOpen = false;    // a second click on the same button closes the menu instead of reopening it
 function openMenu(html, x, y, onPick) {
   if (skipOpen) { skipOpen = false; return; }
   closeMenu(false);
@@ -1314,7 +1319,7 @@ function closeMenu(returnFocus = true) {
   const m = $("#ctx");
   if (!m) return;
   document.querySelectorAll("[aria-expanded=true]").forEach((x) => x.setAttribute("aria-expanded", "false"));
-  // плавно гасим и убираем; id снимаем сразу, чтобы меню считалось закрытым
+  // fade out and remove; drop the id right away so the menu counts as closed
   m.id = "";
   m.classList.add("closing");
   m.style.pointerEvents = "none";
@@ -1328,7 +1333,7 @@ document.addEventListener("mousedown", (e) => {
   if (e.target.closest("#ctx")) return;
   const trigger = e.target.closest("[aria-haspopup=menu]");
   if ($("#ctx") && trigger && trigger === menuOpener) {
-    // клик по кнопке уже открытого меню — закрываем его, следующий click не откроет заново
+    // click on the button of an already open menu — close it; the next click won't reopen it
     skipOpen = true;
     closeMenu(false);
     return;
@@ -1339,13 +1344,13 @@ document.addEventListener("mousedown", (e) => {
 function sessionMenu(s, x, y) {
   const ed = hasEditor();
   openMenu(`
-    ${s.cwd_exists && ed ? `<button role="menuitem" data-a="ed">Открыть в VS Code</button>` : ""}
-    ${s.cwd_exists ? `<button role="menuitem" data-a="term">Открыть в терминале</button>` : ""}
+    ${s.cwd_exists && ed ? `<button role="menuitem" data-a="ed">Open in VS Code</button>` : ""}
+    ${s.cwd_exists ? `<button role="menuitem" data-a="term">Open in terminal</button>` : ""}
     ${s.cwd_exists ? `<hr>` : ""}
-    ${s.cwd ? `<button role="menuitem" data-a="proj">Все чаты проекта «${esc(baseName(s.cwd))}»</button>
-               <button role="menuitem" data-a="open">Открыть папку проекта</button>` : ""}
-    <button role="menuitem" data-a="cmd">Скопировать команду для терминала</button>
-    <hr><button role="menuitem" data-a="del" class="danger">Удалить чат…</button>`,
+    ${s.cwd ? `<button role="menuitem" data-a="proj">All chats in project “${esc(baseName(s.cwd))}”</button>
+               <button role="menuitem" data-a="open">Open project folder</button>` : ""}
+    <button role="menuitem" data-a="cmd">Copy terminal command</button>
+    <hr><button role="menuitem" data-a="del" class="danger">Delete chat…</button>`,
     x, y,
     async (b) => {
       const a = b.dataset.a;
@@ -1353,16 +1358,16 @@ function sessionMenu(s, x, y) {
       if (a === "term") openTerminal(s);
       if (a === "proj") { st.project = projectRoot(s.cwd); render(); }
       if (a === "open") call("reveal", { path: s.cwd });
-      if (a === "cmd") { await navigator.clipboard.writeText(`claude --resume ${s.id}`); toast("Скопировано: claude --resume …"); }
+      if (a === "cmd") { await navigator.clipboard.writeText(`claude --resume ${s.id}`); toast("Copied: claude --resume …"); }
       if (a === "del") {
-        const ok = await choose("Удалить чат?",
-          `<p>«${esc(s.title || s.first_prompt || s.id)}» будет перемещён в корзину. Восстановить можно оттуда.</p>`,
-          [{ label: "Отмена", value: false }, { label: "В корзину", value: true, cls: "danger" }]);
+        const ok = await choose("Delete chat?",
+          `<p>“${esc(s.title || s.first_prompt || s.id)}” will be moved to the Trash. You can restore it from there.</p>`,
+          [{ label: "Cancel", value: false }, { label: "Move to Trash", value: true, cls: "danger" }]);
         if (!ok) return;
         await call("delete_session", { sessionId: s.id });
         st.sessions = st.sessions.filter((x) => x.id !== s.id);
         render();
-        toast("Чат перемещён в корзину");
+        toast("Chat moved to the Trash");
       }
     }
   );
@@ -1373,7 +1378,7 @@ const sessionOf = (el) => {
   return row && st.sessions.find((x) => x.id === row.dataset.id);
 };
 
-/* выделение строки и клавиатура */
+/* row selection and keyboard */
 function selectRow(row) {
   document.querySelectorAll(".row.sel").forEach((r) => r.classList.remove("sel"));
   if (row) { row.classList.add("sel"); row.scrollIntoView({ block: "nearest" }); }
@@ -1385,7 +1390,7 @@ function moveSel(d) {
   selectRow(rows[Math.max(0, Math.min(rows.length - 1, i < 0 ? 0 : i + d))]);
 }
 
-/* ================================================================== поиск */
+/* ================================================================== search */
 let qTimer;
 $("#q").addEventListener("input", (e) => {
   clearTimeout(qTimer);
@@ -1398,10 +1403,10 @@ $("#q").addEventListener("keydown", (e) => {
 
 async function deepSearch() {
   const q = $("#q").value.trim();
-  if (!q) { $("#q").focus(); return toast("Введите текст, который нужно найти в переписке"); }
+  if (!q) { $("#q").focus(); return toast("Type the text to find in messages"); }
   const b = $("#deep");
   b.disabled = true;
-  b.textContent = "Ищу…";
+  b.textContent = "Searching…";
   try {
     st.deepIds = new Set(await call("search_sessions", { query: q }));
     st.deepQuery = q;
@@ -1409,7 +1414,7 @@ async function deepSearch() {
     renderList();
   } finally {
     b.disabled = false;
-    b.textContent = "Искать в переписке";
+    b.textContent = "Search messages";
   }
 }
 function clearDeep() { st.deepIds = null; renderList(); }
@@ -1435,7 +1440,8 @@ document.addEventListener("keydown", (e) => {
   }
   const inProj = document.activeElement.closest?.("#projects");
   if (e.key === "/" && !inInput) { e.preventDefault(); $("#q").focus(); $("#q").select(); }
-  else if ((e.key === "n" || e.key === "т") && !inInput && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); $("#new-chat").click(); }
+  // "\u0442" is the N key on a Russian keyboard layout
+  else if ((e.key === "n" || e.key === "\u0442") && !inInput && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); $("#new-chat").click(); }
   else if (e.key === "F5") { e.preventDefault(); refreshEverything(); }
   else if (e.key === "Escape") {
     if (inInput && $("#q").value) { $("#q").value = ""; st.q = ""; clearDeep(); }
@@ -1448,18 +1454,18 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-/* ================================================================== обновление приложения */
+/* ================================================================== app updates */
 let pendingUpdate = null;
 
 async function checkUpdate(manual = false) {
   try {
     pendingUpdate = await invoke("check_update");
   } catch (e) {
-    if (manual) toast(`Не удалось проверить обновления: ${e}`, true);
+    if (manual) toast(`Couldn't check for updates: ${e}`, true);
     return;
   }
   renderUpdate();
-  if (manual && !pendingUpdate) toast(`Установлена последняя версия (${st.version})`);
+  if (manual && !pendingUpdate) toast(`You're on the latest version (${st.version})`);
 }
 
 function renderUpdate(progress = null) {
@@ -1467,16 +1473,16 @@ function renderUpdate(progress = null) {
   el.hidden = !pendingUpdate;
   if (!pendingUpdate) return;
   el.innerHTML = progress == null
-    ? `<div class="upd"><div><b>Новая версия ${esc(pendingUpdate.version)}</b><span class="muted small"> · у вас ${esc(pendingUpdate.current)}</span></div>
+    ? `<div class="upd"><div><b>New version ${esc(pendingUpdate.version)}</b><span class="muted small"> · you have ${esc(pendingUpdate.current)}</span></div>
          ${pendingUpdate.notes ? `<div class="muted small upd-notes">${esc(pendingUpdate.notes)}</div>` : ""}
-         <button class="primary wide" id="upd-go">Обновить и перезапустить</button></div>`
-    : `<div class="upd" role="status"><b>Обновляю… ${progress}%</b><div class="bar"><i style="width:${progress}%"></i></div></div>`;
+         <button class="primary wide" id="upd-go">Update and restart</button></div>`
+    : `<div class="upd" role="status"><b>Updating… ${progress}%</b><div class="bar"><i style="width:${progress}%"></i></div></div>`;
 }
 
 document.addEventListener("click", async (e) => {
   if (e.target.closest("#upd-go")) {
     renderUpdate(0);
-    try { await invoke("install_update"); } catch (err) { toast(`Обновление не удалось: ${err}`, true); renderUpdate(); }
+    try { await invoke("install_update"); } catch (err) { toast(`Update failed: ${err}`, true); renderUpdate(); }
   } else if (e.target.closest("#ver")) {
     checkUpdate(true);
   }
@@ -1487,7 +1493,7 @@ invoke("app_version").then((v) => { st.version = v; $("#ver").textContent = v; }
 setTimeout(() => checkUpdate(), 4000);
 setInterval(() => checkUpdate(), 6 * 3600 * 1000);
 
-/* ================================================================== события и обновление данных */
+/* ================================================================== events and data refresh */
 listen?.("app-error", (ev) => toast(String(ev.payload), true));
 
 window.addEventListener("focus", async () => {
@@ -1498,7 +1504,7 @@ setInterval(async () => { if (await loadRuntime()) render(); }, 5000);
 setInterval(async () => { await loadAccounts(); renderAccounts(); }, 60000);
 setInterval(async () => { await loadSessions(); render(); }, 120000);
 
-/** Мягкое появление при первом показе (одним разом, без повторов на обновлениях). */
+/** Soft fade-in on first show (once, not repeated on refreshes). */
 function playIntro() {
   for (const el of [$("#list"), $("#accounts"), $("#projects")]) el.classList.add("intro");
   setTimeout(() => { for (const el of [$("#list"), $("#accounts"), $("#projects")]) el.classList.remove("intro"); }, 1200);
@@ -1506,7 +1512,7 @@ function playIntro() {
 
 refreshAll().then(async () => {
   playIntro();
-  // справка сама — только когда есть что переключать
+  // show the guide automatically only when there's something to switch between
   if (!store.get("ccdeck-help-seen") && st.accounts.length > 1) showHelp();
   for (const a of st.accounts.filter((x) => x.logged_in)) await refreshUsage(a.id, true);
 });

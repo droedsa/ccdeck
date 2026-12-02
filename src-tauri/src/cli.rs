@@ -1,9 +1,9 @@
-//! Где взять `claude`.
+//! Where to find `claude`.
 //!
-//! 1. Установленный CLI: PATH и стандартные папки (нативный установщик, npm, WinGet, Homebrew).
-//!    У GUI-приложений PATH бывает урезан (особенно на macOS), поэтому папки проверяем явно.
-//! 2. Если CLI нет — `claude`, встроенный в расширение Claude Code для VS Code / Cursor.
-//! 3. Иначе — не найден: интерфейс предложит установить Claude Code.
+//! 1. The installed CLI: PATH and standard folders (native installer, npm, WinGet, Homebrew).
+//!    GUI apps often get a trimmed PATH (especially on macOS), so the folders are checked explicitly.
+//! 2. If there's no CLI, the `claude` bundled with the Claude Code extension for VS Code / Cursor.
+//! 3. Otherwise not found: the UI offers to install Claude Code.
 
 use serde::Serialize;
 use std::fs;
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 #[derive(Serialize, Clone, Debug)]
 pub struct ClaudeBin {
     pub path: PathBuf,
-    /// "cli" — установленный Claude Code, "vscode" — из расширения редактора
+    /// "cli" is the installed Claude Code, "vscode" is from the editor extension
     pub source: &'static str,
 }
 
@@ -64,7 +64,7 @@ fn platform_dir() -> String {
     format!("{os}-{arch}")
 }
 
-/// `claude` из самой свежей установленной версии расширения.
+/// `claude` from the newest installed version of the extension.
 fn find_in_extensions() -> Option<PathBuf> {
     let home = dirs::home_dir()?;
     let exe = if cfg!(windows) { "claude.exe" } else { "claude" };
@@ -76,8 +76,8 @@ fn find_in_extensions() -> Option<PathBuf> {
             if !e.file_name().to_string_lossy().to_lowercase().starts_with("anthropic.claude-code") {
                 continue;
             }
-            // платформенная сборка расширения: resources/native-binary/claude(.exe);
-            // универсальная: resources/native-binaries/<os-arch>/claude(.exe)
+            // platform-specific extension build: resources/native-binary/claude(.exe);
+            // universal build: resources/native-binaries/<os-arch>/claude(.exe)
             let res = e.path().join("resources");
             for p in [res.join("native-binary").join(exe), res.join("native-binaries").join(&plat).join(exe)] {
                 if p.is_file() {
@@ -101,11 +101,11 @@ pub fn find() -> Option<ClaudeBin> {
 
 pub fn require() -> Result<ClaudeBin, String> {
     find().ok_or_else(|| {
-        "Claude Code не установлен. Нажмите «Установить Claude Code» вверху окна CC Deck.".to_string()
+        "Claude Code isn't installed. Click “Install Claude Code” at the top of CC Deck.".to_string()
     })
 }
 
-/// Официальная команда установки для терминала этой ОС.
+/// The official install command for this OS's terminal.
 pub fn install_command() -> &'static str {
     if cfg!(windows) {
         "irm https://claude.ai/install.ps1 | iex"
@@ -120,14 +120,14 @@ mod tests {
     fn finds_claude_on_this_machine() {
         let b = super::find();
         println!("claude: {b:?}");
-        assert!(b.is_some(), "на машине разработчика claude установлен");
-        // запасной вариант: claude из расширения VS Code (если оно установлено)
+        assert!(b.is_some(), "claude is installed on the developer machine");
+        // fallback: claude from the VS Code extension (if installed)
         let ext = super::find_in_extensions();
-        println!("из расширения: {ext:?}");
+        println!("from extension: {ext:?}");
         if let Some(p) = ext {
             let out = std::process::Command::new(&p).arg("--version").output().unwrap();
             let v = String::from_utf8_lossy(&out.stdout);
-            println!("версия: {v}");
+            println!("version: {v}");
             assert!(v.contains("Claude Code"));
         }
     }

@@ -1,7 +1,7 @@
-//! Редакторы, установленные на компьютере: семейство VS Code, Zed, JetBrains IDE.
-//! CC Deck открывает в них проект. Для VS Code аккаунт выбирает обёртка (см. vscode.rs);
-//! остальные редакторы запускаются с CLAUDE_CONFIG_DIR аккаунта проекта — это действует,
-//! если редактор открывается новым процессом (если он уже запущен, окно попадёт в старый процесс).
+//! Editors installed on the computer: the VS Code family, Zed, JetBrains IDEs.
+//! CC Deck opens projects in them. For VS Code the wrapper picks the account (see vscode.rs);
+//! other editors are launched with the project account's CLAUDE_CONFIG_DIR. This works
+//! when the editor starts a new process (if it's already running, the window joins the old process).
 
 use serde::Serialize;
 use std::collections::HashSet;
@@ -11,13 +11,13 @@ use std::process::{Command, Stdio};
 
 #[derive(Serialize, Clone, Debug)]
 pub struct EditorApp {
-    /// устойчивый id: vscode, cursor, zed, webstorm, intellij-idea, …
+    /// stable id: vscode, cursor, zed, webstorm, intellij-idea, …
     pub id: String,
     pub name: String,
     /// vscode | zed | jetbrains
     pub kind: String,
     pub exe: String,
-    /// запущен ли сейчас (тогда аккаунт из CC Deck к нему уже не применится)
+    /// whether it's running now (if so, the CC Deck account won't apply to it)
     pub running: bool,
 }
 
@@ -35,7 +35,7 @@ const JETBRAINS: &[(&str, &str)] = &[
     ("android-studio", "Android Studio"),
 ];
 
-/// Имя основного exe JetBrains IDE (в папке bin).
+/// Name of the main JetBrains IDE exe (in the bin folder).
 fn exe_stem(id: &str) -> &'static str {
     match id {
         "webstorm" => "webstorm64",
@@ -62,7 +62,7 @@ fn slug(s: &str) -> String {
     s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("-")
 }
 
-/// Имена запущенных процессов (в нижнем регистре).
+/// Names of running processes (lowercase).
 fn running_names() -> HashSet<String> {
     use sysinfo::{ProcessesToUpdate, System};
     let Ok(mut sys) = System::new() else { return HashSet::new() };
@@ -77,7 +77,7 @@ pub fn detect() -> Vec<EditorApp> {
         exe.file_name().map(|n| running.contains(&n.to_string_lossy().to_lowercase())).unwrap_or(false)
     };
 
-    // семейство VS Code — через уже имеющийся поиск
+    // VS Code family: reuse the existing lookup
     for (id, name) in [("vscode", "VS Code"), ("vscode-insiders", "VS Code Insiders"), ("cursor", "Cursor")] {
         if let Some(exe) = crate::vscode::exe(name) {
             out.push(EditorApp { id: id.into(), name: name.into(), kind: "vscode".into(), running: is_running(&exe), exe: exe.to_string_lossy().into() });
@@ -95,7 +95,7 @@ pub fn detect() -> Vec<EditorApp> {
                 break;
             }
         }
-        // JetBrains: отдельные установки и Toolbox (новые версии ставят в %LOCALAPPDATA%\Programs)
+        // JetBrains: standalone installs and Toolbox (newer versions install to %LOCALAPPDATA%\Programs)
         let mut roots = vec![local.join("Programs")];
         for v in ["ProgramFiles", "ProgramFiles(x86)"] {
             if let Some(p) = std::env::var_os(v) {
@@ -104,7 +104,7 @@ pub fn detect() -> Vec<EditorApp> {
                 roots.push(base.join("Android"));
             }
         }
-        let mut found: Vec<(String, String, PathBuf, String)> = vec![]; // id, name, exe, папка (для версии)
+        let mut found: Vec<(String, String, PathBuf, String)> = vec![]; // id, name, exe, folder (for the version)
         for root in roots {
             let Ok(rd) = fs::read_dir(&root) else { continue };
             for e in rd.flatten() {
@@ -118,7 +118,7 @@ pub fn detect() -> Vec<EditorApp> {
                 }
             }
         }
-        // одна запись на продукт — самая новая версия
+        // one entry per product: the newest version
         found.sort_by(|a, b| b.3.cmp(&a.3));
         let mut seen = HashSet::new();
         for (id, name, exe, _) in found {
@@ -175,8 +175,8 @@ pub fn detect() -> Vec<EditorApp> {
     out
 }
 
-/// Открыть папку в редакторе. config_dir: Some — аккаунт для Claude в этом редакторе
-/// (CLAUDE_CONFIG_DIR), None — основной; для VS Code не задаём (там выбирает обёртка).
+/// Open a folder in an editor. config_dir: Some is the Claude account for this editor
+/// (CLAUDE_CONFIG_DIR), None is the default account; not set for VS Code (the wrapper picks there).
 pub fn open(app: &EditorApp, folder: &Path, config_dir: Option<Option<&Path>>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let mut cmd = if app.exe.ends_with(".app") {
@@ -211,7 +211,7 @@ pub fn open(app: &EditorApp, folder: &Path, config_dir: Option<Option<&Path>>) -
         cmd.creation_flags(0x0000_0008 | 0x0800_0000); // DETACHED_PROCESS | CREATE_NO_WINDOW
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    cmd.spawn().map(|_| ()).map_err(|e| format!("Не удалось запустить {}: {e}", app.name))
+    cmd.spawn().map(|_| ()).map_err(|e| format!("Couldn't start {}: {e}", app.name))
 }
 
 #[cfg(test)]

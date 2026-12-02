@@ -1,207 +1,209 @@
-# UX/UI-аудит CC Deck
+# CC Deck UX/UI audit
 
-Дата: 2026-11-19 · Версия: 0.1.7 + локальный коммит `8e661c3` · Что смотрели: `ui/index.html`, `ui/app.js`, `ui/style.css`, команды в `src-tauri/src/lib.rs`.
-Использованы чек-листы скиллов `design:design-critique`, `design:ux-copy` и `design:accessibility-review` (WCAG 2.1 AA, для размеров целей — 2.5.8 из WCAG 2.2).
+Date: 2026-11-19 · Version: 0.1.7 + local commit `8e661c3` · Reviewed: `ui/index.html`, `ui/app.js`, `ui/style.css`, commands in `src-tauri/src/lib.rs`.
+Based on the checklists from the `design:design-critique`, `design:ux-copy` and `design:accessibility-review` skills (WCAG 2.1 AA; for target sizes, 2.5.8 from WCAG 2.2).
 
-> **Ограничение.** Приложение вживую не запускалось: `npm run dev` открывает окно на экране пользователя, а снять скриншот нативного окна Tauri из этой сессии нельзя. Всё ниже получено из кода. Контраст рассчитан по формуле WCAG из CSS-токенов (`style.css:1-30`). Перед правками стоит пройти сценарии 1–6 руками и проверить выводы.
-
----
-
-## Резюме: 5 главных проблем
-
-1. **Модель «аккаунт чата → аккаунт проекта → основной» не видна.** Метка у кнопки «Открыть» показывает только имя аккаунта. Откуда оно взялось, видно лишь по толщине рамки (`.chip.own`) и из всплывающей подсказки. В меню метки нет пункта «как у проекта», поэтому вернуть чат к аккаунту проекта неочевидно. Именно отсюда ощущение «непонятно, как это работает».
-2. **Некоторые выборы молча запоминаются навсегда.** «VS Code ▸ → под аккаунтом X» и кнопка «Открыть под …» в диалоге лимита на самом деле **переназначают аккаунт** проекта или чата (`openProject`, `app.js:659`; `preflight`, `app.js:587-590`). Человек думает, что выбрал аккаунт на один раз, а потом удивляется, почему проект «переехал».
-3. **Плохо работает клавиатура, и многое видно только при наведении.** Кнопка «VS Code ▸» у проекта появляется только при наведении мыши (`style.css:338`). Проекты в боковой панели — это `div` без фокуса. Меню нельзя пройти клавишами. У модальных окон нет ловушки фокуса и роли `dialog`. Видимого `:focus-visible` нет совсем, а у поиска и полей обводка отключена (`outline: none`).
-4. **Не хватает контраста в светлой теме.** Белый текст на акцентном цвете — **3.12:1** (это все `primary`-кнопки и «Открыть» под курсором). Предупреждения цветом `--warn` — **2.9:1** и **2.5:1**. Имя аккаунта у проекта цветом аккаунта — **2.1–3.1:1**. Мелкий серый текст в боковой панели — **4.04:1**. Рамки кнопок — **1.2–1.3:1**, поэтому «призрачные» кнопки почти не отличаются от фона.
-5. **Тексты частично технические и не везде одинаковые.** «Папка конфига (CLAUDE_CONFIG_DIR)», «История не общая с основным аккаунтом», «Починить», сырые ошибки из бэкенда в тостах, «Открыл терминал» от первого лица рядом с безличными фразами. Пользователя постоянно просят «нажать ⟳», хотя при возврате фокуса в окно аккаунты и так перечитываются (`app.js:1004`).
+> **Limitation.** The app was not run live: `npm run dev` opens a window on the user's screen, and this session can't take a screenshot of a native Tauri window. Everything below comes from the code. Contrast was calculated with the WCAG formula from the CSS tokens (`style.css:1-30`). Before making changes, walk through scenarios 1–6 by hand and verify these findings.
+>
+> **Note on this translation.** The audit was written against the original Russian UI. UI strings quoted below are given in English translation; line numbers refer to the code as of the audited commit.
 
 ---
 
-## Находки по приоритету
+## Summary: top 5 problems
 
-### 🔴 Критично
+1. **The "chat account → project account → default" model is invisible.** The label next to "Open" shows only the account name. Where it came from can only be told from the border thickness (`.chip.own`) and the tooltip. The label menu has no "same as project" item, so it's unclear how to return a chat to the project's account. This is exactly where the "I don't get how this works" feeling comes from.
+2. **Some choices are silently remembered forever.** "VS Code ▸ → under account X" and the "Open under …" button in the limit dialog actually **reassign the account** of the project or chat (`openProject`, `app.js:659`; `preflight`, `app.js:587-590`). People think they picked an account just once, and are then surprised that the project has "moved".
+3. **Keyboard support is weak, and a lot is only visible on hover.** A project's "VS Code ▸" button only appears on mouse hover (`style.css:338`). Projects in the sidebar are `div`s that can't take focus. Menus can't be navigated with the keyboard. Modals have no focus trap and no `dialog` role. There is no visible `:focus-visible` at all, and the search box and inputs have their outline turned off (`outline: none`).
+4. **Insufficient contrast in the light theme.** White text on the accent color is **3.12:1** (every `primary` button and "Open" on hover). Warnings in `--warn` are **2.9:1** and **2.5:1**. The account name on a project, in the account color, is **2.1–3.1:1**. Small gray text in the sidebar is **4.04:1**. Button borders are **1.2–1.3:1**, so "ghost" buttons barely stand out from the background.
+5. **Copy is partly technical and inconsistent.** "Config folder (CLAUDE_CONFIG_DIR)", "History is not shared with the default account", "Repair", raw backend errors in toasts, a first-person "I opened a terminal" next to impersonal phrasing. Users are constantly asked to "click ⟳", even though accounts are re-read anyway when the window regains focus (`app.js:1004`).
 
-#### К1. Не видно, почему у чата именно этот аккаунт, и не вернуть «как у проекта»
-- **Где:** метка `chip()` у каждого чата (`app.js:566`, `790`). Меню `chatAccountMenu` (`app.js:534-555`). Подсказки `WHY` (`app.js:757-761`).
-- **Проблема:** три уровня (чат, проект, основной) отличаются только толщиной рамки (`.chip.own`, `style.css:282`). Подсказка видна только при наведении, а это поздно и ненадёжно. В меню два одинаковых списка аккаунтов под разными заголовками («Этот чат открывать под:» и «Весь проект …:»), и легко нажать не в тот. Сбросить выбор для чата можно только одним способом: выбрать аккаунт, совпадающий с аккаунтом проекта (`setChatAccount`, `app.js:517`). Об этом нигде не сказано.
-- **Предложение:**
-  - Показать источник прямо в метке маленькой второй строкой или суффиксом: `Личный · для чата`, `Рабочий · как у проекта`, `Рабочий · основной`. Если места мало, хватит иконки: 📌 для чата, 📁 для проекта, без значка для основного.
-  - Переделать меню:
+---
+
+## Findings by priority
+
+### 🔴 Critical
+
+#### C1. You can't see why a chat has this account, and can't return it to "same as project"
+- **Where:** the `chip()` label on every chat (`app.js:566`, `790`). The `chatAccountMenu` menu (`app.js:534-555`). The `WHY` tooltips (`app.js:757-761`).
+- **Problem:** the three levels (chat, project, default) differ only by border thickness (`.chip.own`, `style.css:282`). The tooltip appears only on hover, which is too late and unreliable. The menu has two identical account lists under different headings ("Open this chat under:" and "Whole project …:"), and it's easy to click the wrong one. The only way to reset a chat's choice is to pick the account that matches the project's account (`setChatAccount`, `app.js:517`). This isn't mentioned anywhere.
+- **Suggestion:**
+  - Show the source right in the label, as a small second line or a suffix: `Personal · chat`, `Work · same as project`, `Work · default`. If space is tight, an icon is enough: 📌 for chat, 📁 for project, no icon for default.
+  - Rework the menu:
     ```
-    Открывать этот чат под:
-      ● Рабочий            32%  ✓
-      ● Личный             81%
+    Open this chat under:
+      ● Work               32%  ✓
+      ● Personal           81%
       ─────────────
-      ↩ Как у проекта (Рабочий)      ← только если у чата свой выбор
+      ↩ Same as project (Work)      ← only if the chat has its own choice
     ─────────────
-    Изменить аккаунт всего проекта «ccdeck»…
+    Change the account for the whole project "ccdeck"…
     ```
-    Второй список убрать в отдельный пункт, который открывает меню проекта. Так в одном меню не будет двух одинаковых списков.
-  - В справке («?») нарисовать цепочку, а не описывать её словами: **Чат → Проект → Основной**, «берётся первый, где выбран аккаунт».
+    Move the second list into a separate item that opens the project menu. That way one menu never shows two identical lists.
+  - In the guide ("?"), draw the chain instead of describing it: **Chat → Project → Default**, "the first one with an account chosen wins".
 
-#### К2. Выбор «на один раз» молча запоминается
-- **Где:** `openProjectMenu` и `openProject` (`app.js:643-669`): если выбрать другой аккаунт, вызывается `setProjectAccount`. Диалог лимита в `preflight` (`app.js:584-590`): «Открыть под «X»» вызывает `setChatAccount` или `setProjectAccount`.
-- **Проблема:** заголовок меню «Открыть «ccdeck» в VS Code под:» читается как разовое действие. На деле все будущие чаты проекта тоже пойдут под новым аккаунтом. После лимита чат так и остаётся на втором аккаунте, хотя лимит первого давно сбросился.
-- **Предложение:** честно сказать об этом в интерфейсе.
-  - Примечание меню (`app.js:647`): «Проект запомнит этот аккаунт — новые чаты тоже пойдут под ним. История общая.»
-  - Тост после выбора (`app.js:668`): «ccdeck открыт в VS Code под «Личный». Теперь это аккаунт проекта.»
-  - В диалоге лимита: «Открыть под «Личный»» и строка под кнопками: «Чат запомнит «Личный». Вернуть можно в метке аккаунта у чата.» Можно добавить и третий вариант — подсказку в метке «лимит сброшен — вернуть «Рабочий»?», когда лимит исходного аккаунта восстановится.
+#### C2. A "one-time" choice is silently remembered
+- **Where:** `openProjectMenu` and `openProject` (`app.js:643-669`): picking a different account calls `setProjectAccount`. The limit dialog in `preflight` (`app.js:584-590`): "Open under "X"" calls `setChatAccount` or `setProjectAccount`.
+- **Problem:** the menu heading "Open "ccdeck" in VS Code under:" reads like a one-off action. In fact all future chats in the project will also use the new account. After hitting a limit, the chat stays on the second account even long after the first account's limit has reset.
+- **Suggestion:** say so honestly in the UI.
+  - Menu note (`app.js:647`): "The project will remember this account — new chats will use it too. History is shared."
+  - Toast after choosing (`app.js:668`): "ccdeck opened in VS Code under "Personal". This is now the project's account."
+  - In the limit dialog: "Open under "Personal"" plus a line under the buttons: "The chat will remember "Personal". You can change it back in the chat's account label." A third option could be a hint in the label, "limit reset — switch back to "Work"?", once the original account's limit recovers.
 
-#### К3. Важное доступно только мышью и только при наведении
-- **Где:** `.proj .proj-open { display:none }` и показ при `:hover` (`style.css:334-339`). `.proj` — это `div` с обработчиком клика (`app.js:691`). Меню `openMenu` (`app.js:813`). Модалки (`app.js:161`). Нет ни одного правила `:focus-visible`, у `.search input` и `.card input` стоит `outline: none` (`style.css:128`, `197`).
-- **Проблема:** сценарий 3 («открыть весь проект») с боковой панели не найти, пока не поведёшь мышью именно по строке проекта. Клавиатурой туда не попасть (WCAG 2.1.1). Фокус на кнопках не виден (2.4.7). Меню открывается, но стрелки и Tab по нему не ходят. Из модалки Tab уходит в список под ней (2.4.3). Esc в диалоге `choose()` закрывает окно, но промис так и не завершается (`app.js:945`): `preflight` зависает. Пользователь этого не видит, но так копятся «подвисшие» действия.
-- **Предложение:**
-  - Сделать проекты кнопками (`<button class="proj">`), а «VS Code ▸» показывать всегда, приглушённо (`opacity:.0 → .55`, при hover/focus — 1), или показывать его хотя бы при `:focus-within`.
-  - Добавить глобальное правило `:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }` и убрать `outline:none` у полей.
-  - Меню: `role="menu"`, `role="menuitem"`, стрелки вверх и вниз, Esc с возвратом фокуса на кнопку, которая открыла меню.
-  - Модалки: `role="dialog" aria-modal="true" aria-labelledby`, ловушка Tab и возврат фокуса. По Esc вызывать `resolve(null)`.
+#### C3. Important things are mouse-only and hover-only
+- **Where:** `.proj .proj-open { display:none }`, shown on `:hover` (`style.css:334-339`). `.proj` is a `div` with a click handler (`app.js:691`). The `openMenu` menu (`app.js:813`). Modals (`app.js:161`). There isn't a single `:focus-visible` rule, and `.search input` and `.card input` have `outline: none` (`style.css:128`, `197`).
+- **Problem:** scenario 3 ("open the whole project") can't be found in the sidebar until you happen to move the mouse over that exact project row. It can't be reached with the keyboard (WCAG 2.1.1). Focus on buttons isn't visible (2.4.7). Menus open, but arrow keys and Tab don't move through them. Tab escapes a modal into the list underneath (2.4.3). Esc in a `choose()` dialog closes the window, but the promise never settles (`app.js:945`), so `preflight` hangs. The user doesn't see it, but "stuck" actions pile up.
+- **Suggestion:**
+  - Make projects buttons (`<button class="proj">`) and always show "VS Code ▸", dimmed (`opacity:.0 → .55`, 1 on hover/focus), or at least show it on `:focus-within`.
+  - Add a global `:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }` rule and remove `outline:none` from inputs.
+  - Menus: `role="menu"`, `role="menuitem"`, up/down arrow keys, Esc returning focus to the button that opened the menu.
+  - Modals: `role="dialog" aria-modal="true" aria-labelledby`, a Tab trap and focus return. Call `resolve(null)` on Esc.
 
-### 🟡 Важно
+### 🟡 Important
 
-#### В1. Контраст (светлая тема)
-| Элемент | Цвет / фон | Контраст | Нужно | Итог |
+#### I1. Contrast (light theme)
+| Element | Color / background | Contrast | Required | Result |
 |---|---|---|---|---|
-| Белый текст на `--accent` (`primary`, «Открыть» под курсором, «VS Code ▸», «Настроить VS Code») | #fff / #d97757 | 3.12 | 4.5 | ❌ |
-| `--warn`: «Вход в тот же аккаунт…», «данные от …», бейдж «лимит 97%» | #c98a1b / #fff и #efede8 | 2.94 / 2.52 | 4.5 | ❌ |
-| Имя аккаунта у проекта `.pacc` (11 px, цвет аккаунта) | палитра / #efede8 | 2.07–3.14 | 4.5 | ❌ |
-| `--muted` в боковой панели: «АККАУНТЫ», email, строки лимитов (11–12 px) | #76736d / #efede8 | 4.04 | 4.5 | ❌ |
-| `--muted` на фоне списка (мета чатов, превью) | #76736d / #f7f6f3 | 4.37 | 4.5 | ❌ (едва) |
-| `--ok` («✓ VS Code настроен», бейдж «● открыт») | #3f8f5a / #fff | 3.97 | 4.5 | ❌ |
-| Рамки кнопок `--line` | #e2dfd8 / #fff | 1.33 | 3.0 | ❌ |
+| White text on `--accent` (`primary`, "Open" on hover, "VS Code ▸", "Set up VS Code") | #fff / #d97757 | 3.12 | 4.5 | ❌ |
+| `--warn`: "Signed in to the same account…", "data from …", the "limit 97%" badge | #c98a1b / #fff and #efede8 | 2.94 / 2.52 | 4.5 | ❌ |
+| Account name on a project, `.pacc` (11 px, account color) | palette / #efede8 | 2.07–3.14 | 4.5 | ❌ |
+| `--muted` in the sidebar: "ACCOUNTS", email, usage rows (11–12 px) | #76736d / #efede8 | 4.04 | 4.5 | ❌ |
+| `--muted` on the list background (chat meta, previews) | #76736d / #f7f6f3 | 4.37 | 4.5 | ❌ (barely) |
+| `--ok` ("✓ VS Code is set up", the "● open" badge) | #3f8f5a / #fff | 3.97 | 4.5 | ❌ |
+| Button borders, `--line` | #e2dfd8 / #fff | 1.33 | 3.0 | ❌ |
 | `--danger` | #c4483a / #fff | 4.84 | 4.5 | ✅ |
 
-Тёмная тема в основном проходит: muted 5.3–5.9, warn 7.3, ok 6.1, цвета аккаунтов 4.5–6.8. Исключения: белый на акценте **3.12** (акцент в тёмной теме не переопределён), тост ошибки (белый на #e0695b) **3.31**, рамки **1.25–1.38**.
+The dark theme mostly passes: muted 5.3–5.9, warn 7.3, ok 6.1, account colors 4.5–6.8. Exceptions: white on accent **3.12** (the accent isn't overridden in the dark theme), the error toast (white on #e0695b) **3.31**, borders **1.25–1.38**.
 
-**Предложение:** `--accent-strong: #b85a3c` для фона `primary`-кнопок (с белым ≈4.6:1), `--warn: #9a6608` в светлой теме, `--ok: #2f7547`, `--muted: #6a6761`, `--line` для рамок кнопок ≈ `#bdb8ae`. Имя аккаунта у проекта писать цветом `--text`, а цвет аккаунта показывать точкой, как в метке (`.chip`). В тёмной теме для тоста ошибки — тёмный текст на `--danger` или `--danger: #b5473b`.
+**Suggestion:** `--accent-strong: #b85a3c` as the background of `primary` buttons (≈4.6:1 with white), `--warn: #9a6608` in the light theme, `--ok: #2f7547`, `--muted: #6a6761`, and `--line` for button borders ≈ `#bdb8ae`. Render the account name on a project in `--text` and show the account color as a dot, like in the label (`.chip`). In the dark theme, use dark text on `--danger` for the error toast, or `--danger: #b5473b`.
 
-#### В2. «Открыть» — главная кнопка, но в покое она не выглядит главной
-- **Где:** `.row .actions .go` (`style.css:160`, `244`, `283-284`: три разных правила, последнее перекрывает остальные).
-- **Проблема:** пока строка не выделена, «Открыть» — серая кнопка рядом с цветной меткой, и метка выглядит важнее. Акцентный цвет появляется только под курсором. Полоска слева у строки окрашена в цвет аккаунта, а кнопка — в акцент, поэтому связь «откроется под этим аккаунтом» визуально рвётся.
-- **Предложение:** оставить одно правило. В покое — заметная обводка акцентом, под курсором — заливка. Либо красить «Открыть» в цвет аккаунта чата, тогда метка и кнопка читаются как одно целое («Открыть ● Личный»). Предварительно проверить контраст белого на палитре: сейчас он 2.4–3.7, палитру придётся затемнить.
+#### I2. "Open" is the main button but doesn't look like it at rest
+- **Where:** `.row .actions .go` (`style.css:160`, `244`, `283-284`: three different rules, the last one overrides the others).
+- **Problem:** while a row isn't selected, "Open" is a gray button next to a colored label, and the label looks more important. The accent color only appears on hover. The row's left stripe uses the account color while the button uses the accent, so the visual link "this opens under this account" breaks.
+- **Suggestion:** keep a single rule. At rest — a visible accent outline; on hover — a fill. Or color "Open" with the chat account's color, so the label and button read as one unit ("Open ● Personal"). Check white-on-palette contrast first: it's currently 2.4–3.7, so the palette would need darkening.
 
-#### В3. Сценарий «упёрся в лимит» срабатывает поздно и опирается на устаревшие данные
-- **Где:** `LIMIT_WARN = 95` (`app.js:5`), бейдж в строке (`app.js:800`), `preflight` (`app.js:575`), подсказка `usageAge` (`app.js:273`).
-- **Проблема:** полоса лимита становится красной с 85%, а предупреждение и предложение сменить аккаунт появляются только с 95%. Лимиты обновляются при запуске, по ⟳ и по «Проверить лимиты», но не перед открытием чата. Чат может открыться под аккаунтом, который уже исчерпан, и человек узнает об этом только в VS Code. Если лимит исчерпан у **обоих** аккаунтов, `preflight` всё равно предложит второй.
-- **Предложение:**
-  - Перед «Открыть» тихо обновлять лимиты аккаунта, если данным больше 15 минут (бэкенд уже защищён ограничением «Только что проверяли…», `lib.rs:105`).
-  - Порог предложения оставить 95, но бейдж в строке показывать с 85: «у «Рабочий» осталось 10%».
-  - Если хуже у обоих — отдельный текст: «Лимит почти исчерпан у обоих аккаунтов. «Рабочий» сбросится через 1 ч 20 мин, «Личный» — в пт.»
-  - Текст «Всё равно открыть» в диалоге «Чат уже открыт» (`app.js:600`) неясен: под каким аккаунтом откроется? Лучше «Открыть всё равно (останется «Рабочий»)» или вообще кнопка «Понятно, закрою вкладку».
+#### I3. The "hit the limit" scenario kicks in late and relies on stale data
+- **Where:** `LIMIT_WARN = 95` (`app.js:5`), the row badge (`app.js:800`), `preflight` (`app.js:575`), the `usageAge` tooltip (`app.js:273`).
+- **Problem:** the usage bar turns red at 85%, but the warning and the offer to switch accounts appear only at 95%. Usage limits are refreshed at startup, via ⟳ and via "Check usage", but not before opening a chat. A chat may open under an account that's already exhausted, and the user only finds out in VS Code. If **both** accounts are exhausted, `preflight` still offers the second one.
+- **Suggestion:**
+  - Before "Open", quietly refresh the account's usage limits if the data is older than 15 minutes (the backend is already protected by the "Just checked…" throttle, `lib.rs:105`).
+  - Keep the offer threshold at 95, but show the row badge from 85: ""Work" has 10% left".
+  - If both are bad, use separate copy: "Both accounts are almost out of usage. "Work" resets in 1 h 20 min, "Personal" on Fri."
+  - The "Open anyway" text in the "Chat is already open" dialog (`app.js:600`) is unclear: which account will it open under? Better: "Open anyway (stays on "Work")", or simply a "Got it, I'll close the tab" button.
 
-#### В4. Первый запуск: шаги не собраны в один путь
-- **Где:** справка показывается сама при первом запуске (`app.js:1013`). Плашка `renderBanner` (`app.js:460-479`). `addAccount` (`app.js:368-405`).
-- **Проблема:**
-  - Справка про «смените аккаунт у чата» всплывает, даже когда аккаунт всего один и менять не на что.
-  - Плашка подсказывает только «установить Claude Code» и «настроить VS Code». Шага «добавить второй аккаунт» нет, хотя без него приложение бесполезно.
-  - Слова «Последний шаг» неверны, если второй аккаунт ещё не добавлен или в него не выполнен вход.
-  - После «Создать» открывается отчёт со списком технических строк, «Готово» (основная кнопка) и отдельным блоком «Войти сейчас». Две основные кнопки спорят, и проще нажать «Готово» и пропустить вход.
-- **Предложение:**
-  - Сделать плашку чек-листом из 3–4 пунктов с галочками: «✓ Claude Code установлен · ✓ Второй аккаунт добавлен · ○ Вход в «Личный» · ○ VS Code настроен», где у первого невыполненного пункта есть кнопка. Скрывать плашку, когда всё выполнено.
-  - Справку показывать автоматически, только когда аккаунтов уже два.
-  - Диалог после создания: заголовок «Аккаунт «Личный» создан», текст «Осталось войти — откроется терминал, войдите **другим** аккаунтом, не тем, что в «Рабочий».», кнопки «Позже» / **«Войти»**. Технический отчёт спрятать под «Подробнее».
+#### I4. First run: the steps don't form a single path
+- **Where:** the guide opens automatically on first run (`app.js:1013`). The `renderBanner` banner (`app.js:460-479`). `addAccount` (`app.js:368-405`).
+- **Problem:**
+  - The guide's "change a chat's account" pops up even when there's only one account and nothing to switch to.
+  - The banner only suggests "install Claude Code" and "set up VS Code". There's no "add a second account" step, even though the app is useless without it.
+  - "Last step" is wrong if the second account hasn't been added yet or isn't signed in.
+  - After "Create", a report opens with a list of technical lines, "Done" (the primary button) and a separate "Sign in now" block. Two primary buttons compete, and it's easier to click "Done" and skip signing in.
+- **Suggestion:**
+  - Turn the banner into a 3–4 item checklist: "✓ Claude Code installed · ✓ Second account added · ○ Signed in to "Personal" · ○ VS Code set up", with a button on the first unfinished item. Hide the banner once everything is done.
+  - Show the guide automatically only once there are two accounts.
+  - Post-creation dialog: title "Account "Personal" created", text "One step left — a terminal will open; sign in with a **different** account than the one in "Work".", buttons "Later" / **"Sign in"**. Hide the technical report under "Details".
 
-#### В5. Пользователя просят «нажать ⟳», хотя приложение может обновиться само
-- **Где:** тосты в `app.js:312`, `400`, `427`, `491`. Текст плашки установки (`app.js:466`).
-- **Проблема:** при возврате в окно (`focus`, `app.js:1004`) аккаунты и интеграция уже перечитываются. Указание «нажмите ⟳» заставляет искать маленькую иконку справа вверху без подписи. А если её не нажать, ничего не меняется, хотя всё и так обновилось бы.
-- **Предложение:** убрать «нажмите ⟳» из текстов. После входа или установки опрашивать `get_accounts` / `claude_status` каждые 3 с, пока статус не сменится, и показать тост «Вход в «Личный» выполнен ✓». Тексты: «Откроется терминал — войдите в аккаунт. CC Deck подхватит вход сам.»
+#### I5. Users are asked to "click ⟳" even though the app can refresh itself
+- **Where:** toasts in `app.js:312`, `400`, `427`, `491`. The install banner text (`app.js:466`).
+- **Problem:** when the window regains focus (`focus`, `app.js:1004`), accounts and the integration are already re-read. "Click ⟳" makes people hunt for a small unlabeled icon in the top right. And if they don't click it, nothing seems to change, even though everything would have refreshed anyway.
+- **Suggestion:** drop "click ⟳" from the copy. After sign-in or installation, poll `get_accounts` / `claude_status` every 3 s until the status changes, and show a toast "Signed in to "Personal" ✓". Copy: "A terminal will open — sign in to your account. CC Deck will pick up the sign-in on its own."
 
-#### В6. Поиск: пустой результат никуда не ведёт, скрытые чаты не видно
-- **Где:** `renderList` (`app.js:776`, `808`). `#hide-missing` (`index.html:35`).
-- **Проблема:** «Ничего не найдено» — это тупик, хотя рядом есть поиск по тексту переписки (сценарий 5). Счётчик «120 чатов» не говорит, что ещё N чатов скрыто галочкой «Скрыть чаты без папки». Поиск не учитывает имя аккаунта, хотя «чаты под Личным» — естественный запрос.
-- **Предложение:**
-  - Пустое состояние: «В названиях и путях ничего нет по «oauth». **[Искать в тексте переписки]**». Если что-то скрыто: «Ещё 3 чата скрыты — у них нет папки. [Показать]».
-  - Счётчик: «120 чатов · 14 скрыто».
-  - В фильтр добавить имя аккаунта (`chatAccount(s).acc.name`).
+#### I6. Search: an empty result leads nowhere, hidden chats aren't visible
+- **Where:** `renderList` (`app.js:776`, `808`). `#hide-missing` (`index.html:35`).
+- **Problem:** "Nothing found" is a dead end, even though message-text search (scenario 5) is right there. The "120 chats" counter doesn't say that N more chats are hidden by the "Hide chats without a folder" checkbox. Search ignores the account name, even though "chats under Personal" is a natural query.
+- **Suggestion:**
+  - Empty state: "Nothing in titles and paths matches "oauth". **[Search message text]**". If something is hidden: "3 more chats are hidden — their folder is missing. [Show]".
+  - Counter: "120 chats · 14 hidden".
+  - Include the account name in the filter (`chatAccount(s).acc.name`).
 
-#### В7. Открытие проекта: у основной кнопки нет признака меню, и она дублирует кнопку из боковой панели
-- **Где:** панель проекта (`app.js:727-729`).
-- **Проблема:** «Открыть проект в VS Code» выглядит как действие, но открывает меню выбора аккаунта. Рядом ещё три кнопки и метка. «Новый чат в VS Code» и «Новый чат в терминале» по весу равны основному действию.
-- **Предложение:** «Открыть проект в VS Code ▾» или сразу открывать под аккаунтом проекта, а выбор аккаунта оставить метке «Аккаунт проекта», которая уже есть рядом. «Новый чат» объединить в одну кнопку-меню «Новый чат ▾ (VS Code / терминал)».
+#### I7. Opening a project: the main button doesn't look like a menu and duplicates the sidebar button
+- **Where:** the project panel (`app.js:727-729`).
+- **Problem:** "Open project in VS Code" looks like an action but opens an account picker menu. Next to it are three more buttons and a label. "New chat in VS Code" and "New chat in terminal" carry the same visual weight as the main action.
+- **Suggestion:** "Open project in VS Code ▾", or open straight away under the project's account and leave account choice to the "Project account" label that's already next to it. Merge "New chat" into a single menu button, "New chat ▾ (VS Code / terminal)".
 
-#### В8. Ошибки показываются как есть и исчезают
-- **Где:** `call()` и `toast(String(e), true)` (`app.js:77-84`). Тосты исчезают через 7 с без кнопки закрытия, без `aria-live` (`index.html:49`).
-- **Проблема:** тексты бэкенда бывают техническими («VS Code: <ошибка ОС>», `lib.rs:463`, «Нет аккаунта {id}», `lib.rs:46`). Длинную ошибку не успеть прочитать, а скопировать нельзя.
-- **Предложение:** для ошибок — тост с кнопкой «×» и «Скопировать», без автоскрытия. Добавить `role="status" aria-live="polite"` (для ошибок — `role="alert"`). На фронте обернуть известные ошибки в формат «что случилось + что делать», например «Не нашёл VS Code или Cursor с расширением Claude Code. Установите расширение и нажмите «Настроить VS Code» ещё раз.»
+#### I8. Errors are shown raw and then disappear
+- **Where:** `call()` and `toast(String(e), true)` (`app.js:77-84`). Toasts disappear after 7 s with no close button and no `aria-live` (`index.html:49`).
+- **Problem:** backend messages can be technical ("VS Code: <OS error>", `lib.rs:463`, "No account {id}", `lib.rs:46`). A long error can't be read in time, and it can't be copied.
+- **Suggestion:** for errors, a toast with "×" and "Copy" buttons and no auto-hide. Add `role="status" aria-live="polite"` (`role="alert"` for errors). On the frontend, wrap known errors as "what happened + what to do", e.g. "Couldn't find VS Code or Cursor with the Claude Code extension. Install the extension and click "Set up VS Code" again."
 
-#### В9. Карточка аккаунта перегружена
-- **Где:** `renderAccounts` (`app.js:283-301`).
-- **Проблема:** в одной карточке до 9 строк: имя, бейдж, ✎, email с ✓, две полосы лимитов, «обновлено …», ссылка «Проверить лимиты», предупреждения и кнопки. Что значит «✓», понятно только из подсказки. Чтобы ответить на вопрос сценария 6 («какой аккаунт где работает»), надо сопоставить счётчик «● 2» в карточке с бейджами в списке.
-- **Предложение:**
-  - Строка email: «user@mail.ru ✓», где у ✓ видимая подпись при наведении и `aria-label="вход проверен"`.
-  - Время обновления и «Проверить лимиты» объединить в одну строку: «обновлено 5 мин назад · ⟳ обновить».
-  - Счётчик «● 2 открыто» сделать кликабельным: фильтр списка «открытые под этим аккаунтом».
-  - Плюс постоянный фильтр в шапке: «Все · Открытые · по аккаунту».
+#### I9. The account card is overloaded
+- **Where:** `renderAccounts` (`app.js:283-301`).
+- **Problem:** one card has up to 9 lines: name, badge, ✎, email with ✓, two usage bars, "updated …", the "Check usage" link, warnings and buttons. What "✓" means is only clear from the tooltip. To answer scenario 6's question ("which account is running where"), you have to match the "● 2" counter on the card with the badges in the list.
+- **Suggestion:**
+  - Email line: "user@mail.ru ✓", with a visible hover caption on the ✓ and `aria-label="sign-in verified"`.
+  - Merge the update time and "Check usage" into one line: "updated 5 min ago · ⟳ refresh".
+  - Make the "● 2 open" counter clickable: it filters the list to "open under this account".
+  - Plus a persistent filter in the header: "All · Open · By account".
 
-### 🟢 Мелочи
+### 🟢 Minor
 
-| # | Где | Проблема | Предложение |
+| # | Where | Problem | Suggestion |
 |---|---|---|---|
-| М1 | `.acc .icon-btn` ✎ (`style.css:85`), `.more` ⋯ (`161`), «?» | Цели ~20×22 px, меньше 24×24 (WCAG 2.5.8) | `min-width/height: 28px` |
-| М2 | Иконки-кнопки ✎ ⋯ ⟳ 📂 ✕ ? | Только `title`, нет `aria-label` (4.1.2) | Добавить `aria-label` с тем же текстом |
-| М3 | Цветные кружки в выборе цвета (`app.js:348`) | Нет подписи, выбранное видно только по рамке | `aria-label="Оранжевый"`, `aria-pressed` |
-| М4 | Шрифты 10.5–11 px (`.acc-head .badge`, `.meter-row`, `.section-label`, `.pacc`) | Трудно читать, особенно с низким контрастом | Минимум 11.5–12 px |
-| М5 | Горячие клавиши j/k, Enter, Shift+Enter (терминал), Ctrl+Enter | Их никто не найдёт | Добавить в справку «?» блок «Клавиши» |
-| М6 | Версия в шапке = «проверить обновления» (`app.js:991`) | Скрытое действие | Пункт «Проверить обновления» в справке или подпись при наведении «Нажмите, чтобы проверить обновления» |
-| М7 | «сбросить» у глубокого поиска — `<a href="#">` (`app.js:772`) | Ссылка вместо кнопки, разный стиль с `.link` | `<button class="link">Сбросить</button>` |
-| М8 | Мёртвый и дублирующийся CSS: `.pdot*` не используется, `.vs-hint`, `.row .actions .go`, `#project-bar` описаны по 2–3 раза | Стили легко ломаются при правках | Почистить при следующей правке стилей |
-| М9 | `meter-age` «с сервера 5 мин назад» и «обновлено 5 мин назад» | Два слова для одного и того же | Всегда «обновлено 5 мин назад». Источник — в подсказке |
-| М10 | `#count` во время загрузки: «загрузка…» | Мелко и сбоку, при холодном запуске список пустой и выглядит как «Чатов пока нет» (`app.js:776`) | Пока сессии не загружены, показывать в списке «Загружаю чаты…» вместо пустого состояния |
-| М11 | `title` у строки проекта = полный путь | Подсказка показывается и над кнопкой «VS Code ▸» | Путь — только на имени проекта |
+| M1 | `.acc .icon-btn` ✎ (`style.css:85`), `.more` ⋯ (`161`), "?" | Targets are ~20×22 px, smaller than 24×24 (WCAG 2.5.8) | `min-width/height: 28px` |
+| M2 | Icon buttons ✎ ⋯ ⟳ 📂 ✕ ? | Only a `title`, no `aria-label` (4.1.2) | Add an `aria-label` with the same text |
+| M3 | Colored dots in the color picker (`app.js:348`) | No label; the selected one is shown only by a border | `aria-label="Orange"`, `aria-pressed` |
+| M4 | 10.5–11 px fonts (`.acc-head .badge`, `.meter-row`, `.section-label`, `.pacc`) | Hard to read, especially with low contrast | At least 11.5–12 px |
+| M5 | Shortcuts j/k, Enter, Shift+Enter (terminal), Ctrl+Enter | Nobody will discover them | Add a "Keyboard shortcuts" section to the "?" guide |
+| M6 | The version in the header = "check for updates" (`app.js:991`) | Hidden action | A "Check for updates" item in the guide, or a hover caption "Click to check for updates" |
+| M7 | "reset" for deep search is an `<a href="#">` (`app.js:772`) | A link instead of a button, styled differently from `.link` | `<button class="link">Reset</button>` |
+| M8 | Dead and duplicated CSS: `.pdot*` is unused; `.vs-hint`, `.row .actions .go`, `#project-bar` are defined 2–3 times | Styles break easily when edited | Clean up during the next styling pass |
+| M9 | `meter-age`: "from server 5 min ago" and "updated 5 min ago" | Two phrases for the same thing | Always "updated 5 min ago"; the source goes in the tooltip |
+| M10 | `#count` while loading: "loading…" | Small and off to the side; on a cold start the list is empty and looks like "No chats yet" (`app.js:776`) | Until chats are loaded, show "Loading chats…" in the list instead of the empty state |
+| M11 | The project row's `title` = the full path | The tooltip also shows over the "VS Code ▸" button | Put the path on the project name only |
 
 ---
 
-## Тексты (копирайт)
+## Copy
 
-Единые термины: **«основной аккаунт»** (не «по умолчанию»), **«аккаунт проекта»**, **«аккаунт чата»**, **«вход»** (не «логин»), **«убрать аккаунт»** (из списка, файлы остаются) и **«удалить чат»** (в корзину). Обращение — на «вы», безлично, без первого лица.
+Consistent terms: **"default account"**, **"project account"**, **"chat account"**, **"sign-in"** (not "login"), **"remove account"** (from the list; files stay) and **"delete chat"** (to the trash). Address the user directly and neutrally, never in the first person.
 
-| Где | Сейчас | Предлагается |
+| Where | Current | Proposed |
 |---|---|---|
-| `app.js:312`, `427` | Открыл терминал для входа. После входа нажмите ⟳ | Открыт терминал — войдите в аккаунт «Личный». CC Deck подхватит вход сам. |
-| `app.js:400` | После входа нажмите ⟳ | (то же, см. В5) |
-| `app.js:491` | Идёт установка в терминале. Когда закончится — нажмите ⟳ | Установка идёт в терминале. Когда закончится, CC Deck это увидит. |
-| `app.js:378` | Папка конфига (CLAUDE_CONFIG_DIR) | Папка для входа · `CLAUDE_CONFIG_DIR` — в подсказке, поле свернуть под «Дополнительно» |
-| `app.js:376` | У него будет своя папка, где хранится только вход. Чаты, проекты, память, скиллы и настройки общие. | Хорошо, оставить. Добавить: «Войдите в него **другим** аккаунтом Claude.» |
-| `app.js:296` | История не общая с основным аккаунтом | Этот аккаунт не видит общих чатов. Нажмите «Исправить», чтобы подключить общую историю. |
-| `app.js:299` | Починить | Исправить |
-| `app.js:295` | Папка конфига не найдена | Папка аккаунта не найдена: `…`. Удалите аккаунт или войдите заново. |
-| `app.js:294` | Вход в тот же аккаунт, что и «X». Нажмите ✎ → «Сменить вход» и войдите нужным аккаунтом. | В «Личный» и «Рабочий» вход выполнен под одним аккаунтом Claude. [Войти заново] ← кнопка прямо здесь |
-| `app.js:292` | лимитов пока нет | Лимиты появятся после первого запроса |
-| `app.js:289` | вход выполнен / не выполнен вход | (без почты) Вход выполнен / Нет входа |
-| `app.js:415` | Основной: всё, для чего аккаунт не выбран, работает под ним | Сделать основным — под ним открываются чаты и проекты, для которых аккаунт не выбран |
-| `app.js:538` | Этот чат открывать под: | Открывать этот чат под: |
-| `app.js:551`, `562` | Проект «x» → Личный | Проект «x» теперь открывается под «Личный» |
-| `app.js:547` | Чат будет открываться под «X» | Хорошо, оставить |
-| `app.js:599` | …закройте его вкладку в VS Code (или окно терминала) и нажмите «Открыть» ещё раз. | Хорошо. Кнопку «Всё равно открыть» → «Открыть вкладку как есть» |
-| `app.js:583` | Открыть этот чат под «Y»? История общая — продолжится с того же места. | Продолжить этот чат под «Y»? Переписка сохранится. Чат запомнит «Y». |
-| `app.js:475` | Последний шаг: настроить VS Code. | Настройте VS Code, чтобы чаты открывались под нужным аккаунтом. |
-| `app.js:776` | Ничего не найдено | В названиях ничего нет по «…». [Искать в тексте переписки] |
-| `app.js:776` | Чатов пока нет | Чатов пока нет. Начните чат в VS Code или терминале — он появится здесь. |
-| `index.html:35` | Скрыть чаты без папки | Скрыть чаты удалённых проектов |
-| `index.html:30` | Поиск по чатам и проектам…  ( / ) | Найти чат или проект  / |
-| `app.js:973` | У вас последняя версия | Установлена последняя версия (0.1.7) |
-| `app.js:983` | Обновить и перезапустить | Хорошо, оставить |
+| `app.js:312`, `427` | I opened a terminal for sign-in. After signing in, click ⟳ | A terminal is open — sign in to "Personal". CC Deck will pick up the sign-in on its own. |
+| `app.js:400` | After signing in, click ⟳ | (same, see I5) |
+| `app.js:491` | Installing in the terminal. When it's done, click ⟳ | Installing in the terminal. CC Deck will notice when it's done. |
+| `app.js:378` | Config folder (CLAUDE_CONFIG_DIR) | Sign-in folder · `CLAUDE_CONFIG_DIR` in the tooltip; collapse the field under "Advanced" |
+| `app.js:376` | It will have its own folder that stores only the sign-in. Chats, projects, memory, skills and settings are shared. | Good, keep it. Add: "Sign in with a **different** Claude account." |
+| `app.js:296` | History is not shared with the default account | This account can't see the shared chats. Click "Fix" to connect the shared history. |
+| `app.js:299` | Repair | Fix |
+| `app.js:295` | Config folder not found | Account folder not found: `…`. Remove the account or sign in again. |
+| `app.js:294` | Signed in to the same account as "X". Click ✎ → "Change sign-in" and sign in with the right account. | "Personal" and "Work" are signed in to the same Claude account. [Sign in again] ← a button right here |
+| `app.js:292` | no usage data yet | Usage limits will appear after the first request |
+| `app.js:289` | signed in / not signed in | (without an email) Signed in / Not signed in |
+| `app.js:415` | Default: everything without a chosen account runs under it | Make default — chats and projects without a chosen account open under it |
+| `app.js:538` | This chat open under: | Open this chat under: |
+| `app.js:551`, `562` | Project "x" → Personal | Project "x" now opens under "Personal" |
+| `app.js:547` | The chat will open under "X" | Good, keep it |
+| `app.js:599` | …close its tab in VS Code (or the terminal window) and click "Open" again. | Good. Rename the "Open anyway" button → "Open the tab as is" |
+| `app.js:583` | Open this chat under "Y"? History is shared — it will continue where it left off. | Continue this chat under "Y"? The conversation carries over. The chat will remember "Y". |
+| `app.js:475` | Last step: set up VS Code. | Set up VS Code so chats open under the right account. |
+| `app.js:776` | Nothing found | Nothing in titles matches "…". [Search message text] |
+| `app.js:776` | No chats yet | No chats yet. Start a chat in VS Code or a terminal and it will show up here. |
+| `index.html:35` | Hide chats without a folder | Hide chats from deleted projects |
+| `index.html:30` | Search chats and projects…  ( / ) | Find a chat or project  / |
+| `app.js:973` | You have the latest version | The latest version is installed (0.1.7) |
+| `app.js:983` | Update and restart | Good, keep it |
 
 ---
 
-## Быстрые победы (минуты)
+## Quick wins (minutes each)
 
-1. Глобальный `:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }` и убрать `outline:none` у полей (`style.css:128`, `197`).
-2. По Esc в `choose()` вызывать `resolve(null)` (`app.js:945`).
-3. `aria-label` для ✎ ⋯ ⟳ 📂 ✕ ?; `role="status" aria-live="polite"` у `#toast`.
-4. Затемнить токены светлой темы: `--muted #6a6761`, `--warn #9a6608`, `--ok #2f7547`. Ввести `--accent-strong #b85a3c` для фона `primary`.
-5. `.pacc` писать цветом `--text` с цветной точкой.
-6. Показывать «VS Code ▸» и при `.proj:focus-within`, а проекты сделать `button` (или `tabindex="0"` и обработчик Enter).
-7. Добавить «▾» к «Открыть проект в VS Code» (`app.js:727`).
-8. Примечание в меню «Открыть под»: «Проект запомнит этот аккаунт…» (`app.js:647`).
-9. Пустое состояние поиска с кнопкой «Искать в тексте переписки».
-10. Убрать «нажмите ⟳» из 4 тостов. Обновление по фокусу уже есть.
-11. Пункт «↩ Как у проекта (X)» в меню метки чата, если у чата свой выбор.
-12. Блок «Клавиши» в справке «?».
+1. A global `:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }` and remove `outline:none` from inputs (`style.css:128`, `197`).
+2. Call `resolve(null)` on Esc in `choose()` (`app.js:945`).
+3. `aria-label` for ✎ ⋯ ⟳ 📂 ✕ ?; `role="status" aria-live="polite"` on `#toast`.
+4. Darken the light-theme tokens: `--muted #6a6761`, `--warn #9a6608`, `--ok #2f7547`. Introduce `--accent-strong #b85a3c` for the `primary` background.
+5. Render `.pacc` in `--text` with a colored dot.
+6. Show "VS Code ▸" on `.proj:focus-within` too, and make projects `button`s (or `tabindex="0"` with an Enter handler).
+7. Add "▾" to "Open project in VS Code" (`app.js:727`).
+8. A note in the "Open under" menu: "The project will remember this account…" (`app.js:647`).
+9. A search empty state with a "Search message text" button.
+10. Remove "click ⟳" from 4 toasts. Refresh on focus already exists.
+11. A "↩ Same as project (X)" item in the chat label menu when the chat has its own choice.
+12. A "Keyboard shortcuts" section in the "?" guide.
 
-## Что уже хорошо
+## What's already good
 
-- Метка аккаунта прямо у «Открыть» и подсказки `WHY` — правильная идея, осталось показать её без наведения.
-- Диалог лимита предлагает конкретный другой аккаунт с процентами и временем сброса — это ровно то, что нужно в сценарии 2.
-- Диалоги «Убрать аккаунт?» и «Удалить чат?» честно описывают последствия, а кнопки названы по действию («В корзину», «Убрать»).
-- Тёмная тема по контрасту почти полностью проходит AA.
-- Есть клавиатурный поток для списка (/, стрелки, Enter, Esc), его нужно лишь сделать заметным и распространить на меню, модалки и боковую панель.
+- The account label right next to "Open" and the `WHY` tooltips are the right idea — it just needs to be visible without hovering.
+- The limit dialog suggests a specific other account with percentages and reset time — exactly what scenario 2 needs.
+- The "Remove account?" and "Delete chat?" dialogs describe the consequences honestly, and the buttons are named after the action ("Move to trash", "Remove").
+- The dark theme passes AA contrast almost everywhere.
+- There's a keyboard flow for the list (/, arrows, Enter, Esc); it just needs to be made discoverable and extended to menus, modals and the sidebar.

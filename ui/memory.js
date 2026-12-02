@@ -1,5 +1,5 @@
-/* Синхронизация памяти Claude Code между компьютерами (см. src-tauri/src/memsync.rs).
-   Использует общие функции из app.js: $, esc, ago, toast, call, modal, choose, normPath, baseName, st. */
+/* Claude Code memory sync between computers (see src-tauri/src/memsync.rs).
+   Uses shared helpers from app.js: $, esc, ago, toast, call, modal, choose, normPath, baseName, st. */
 
 const mem = { status: null, busy: false };
 
@@ -8,55 +8,53 @@ async function loadMemory() {
 }
 
 const MEM_STATE = {
-  synced: { icon: "✓", text: "синхронизирована", cls: "ok" },
-  pending: { icon: "↑", text: "ждёт отправки", cls: "" },
-  conflict: { icon: "⚠", text: "конфликт", cls: "warn" },
-  off: { icon: "—", text: "не синхронизируется", cls: "muted" },
-  "remote-only": { icon: "?", text: "есть в репозитории, не сопоставлена", cls: "warn" },
+  synced: { icon: "✓", text: "synced", cls: "ok" },
+  pending: { icon: "↑", text: "waiting to upload", cls: "" },
+  conflict: { icon: "⚠", text: "conflict", cls: "warn" },
+  off: { icon: "—", text: "not synced", cls: "muted" },
+  "remote-only": { icon: "?", text: "in the repository, not matched", cls: "warn" },
 };
 
-/* ---------------------------------------------------------------- карточка в боковой панели */
+/* ---------------------------------------------------------------- sidebar row */
 function renderMemory() {
   const el = $("#memory-card");
   if (!el) return;
   const s = mem.status;
   if (!s) { el.innerHTML = ""; return; }
   if (!s.connected) {
-    el.innerHTML = `<div class="svc-row" title="Одна и та же память Claude на всех ваших компьютерах">
+    el.innerHTML = `<div class="svc-row" title="The same Claude memory on all your computers">
       <span class="svc-ic" aria-hidden="true">☁</span>
-      <span class="svc-main"><b>Память</b><span class="svc-sub">на всех компьютерах</span></span>
-      <button class="svc-btn" id="mem-connect">Подключить</button></div>`;
+      <span class="svc-main"><b>Memory</b><span class="svc-sub">on all your computers</span></span>
+      <button class="svc-btn" id="mem-connect">Connect</button></div>`;
     return;
   }
   const on = s.projects.filter((p) => p.enabled).length;
   const unmapped = s.projects.filter((p) => p.state === "remote-only").length;
   const busy = s.syncing || mem.busy;
-  const when = busy ? "синхронизирую…" : s.last_sync_ms ? ago(s.last_sync_ms) : "ещё не было";
-  el.innerHTML = `<div class="svc-row" title="Синхронизация памяти проектов между компьютерами">
+  const when = busy ? "syncing…" : s.last_sync_ms ? ago(s.last_sync_ms) : "not synced yet";
+  el.innerHTML = `<div class="svc-row" title="Sync project memory between computers">
       <span class="svc-ic ${s.last_error ? "warn" : s.conflicts.length ? "warn" : "ok"}" aria-hidden="true">${busy ? `<span class="spin">⟳</span>` : "☁"}</span>
-      <span class="svc-main"><b>Память</b><span class="svc-sub">${on} ${plural(on, "проект", "проекта", "проектов")} · ${esc(when)}</span></span>
-      <button class="icon-btn" id="mem-sync" title="Синхронизировать сейчас" aria-label="Синхронизировать память сейчас" ${busy ? "disabled" : ""}>⟳</button>
-      <button class="icon-btn" id="mem-open" title="Проекты и настройки синхронизации" aria-label="Проекты и настройки синхронизации памяти">⚙</button></div>
+      <span class="svc-main"><b>Memory</b><span class="svc-sub">${on} ${plural(on, "project", "projects")} · ${esc(when)}</span></span>
+      <button class="icon-btn" id="mem-sync" title="Sync now" aria-label="Sync memory now" ${busy ? "disabled" : ""}>⟳</button>
+      <button class="icon-btn" id="mem-open" title="Projects and sync settings" aria-label="Memory sync projects and settings">⚙</button></div>
     ${s.last_error && !busy ? `<div class="svc-note warn">${esc(s.last_error)}</div>` : ""}
-    ${s.conflicts.length ? `<button class="mem-alert" id="mem-conflicts">⚠ ${s.conflicts.length} ${plural(s.conflicts.length, "конфликт", "конфликта", "конфликтов")} — разобрать</button>` : ""}
-    ${unmapped ? `<button class="mem-alert" id="mem-open2">${unmapped} ${plural(unmapped, "проект", "проекта", "проектов")} с другого компьютера — сопоставить</button>` : ""}`;
+    ${s.conflicts.length ? `<button class="mem-alert" id="mem-conflicts">⚠ ${s.conflicts.length} ${plural(s.conflicts.length, "conflict", "conflicts")} — resolve</button>` : ""}
+    ${unmapped ? `<button class="mem-alert" id="mem-open2">${unmapped} ${plural(unmapped, "project", "projects")} from another computer — match</button>` : ""}`;
 }
 
-function plural(n, one, few, many) {
-  const m10 = n % 10, m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return one;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return few;
-  return many;
+/** English plural: plural(2, "project", "projects") → "projects". */
+function plural(n, one, many) {
+  return n === 1 ? one : many;
 }
 
-/** Строка о памяти для панели проекта. */
+/** Memory line for the project panel. */
 function memoryBadge(path) {
   const s = mem.status;
   if (!s?.connected || !path) return "";
   const p = s.projects.find((x) => x.cwd && normPath(x.cwd) === normPath(path));
-  if (!p) return `<span class="muted small" title="У проекта пока нет записей памяти">Память: нет записей</span>`;
+  if (!p) return `<span class="muted small" title="This project has no memory entries yet">Memory: no entries</span>`;
   const m = MEM_STATE[p.state] || MEM_STATE.pending;
-  return `<button class="link mem-badge ${m.cls}" data-memopen title="Синхронизация памяти проекта">Память: ${m.icon} ${m.text}</button>`;
+  return `<button class="link mem-badge ${m.cls}" data-memopen title="Project memory sync">Memory: ${m.icon} ${m.text}</button>`;
 }
 
 document.addEventListener("click", async (e) => {
@@ -73,7 +71,7 @@ async function syncNow(manual) {
   await call("memory_sync").catch(() => {});
 }
 
-/* ---------------------------------------------------------------- события фоновой синхронизации */
+/* ---------------------------------------------------------------- background sync events */
 listen?.("memory-status", async () => { mem.busy = true; renderMemory(); });
 listen?.("memory-synced", async (ev) => {
   mem.busy = false;
@@ -84,12 +82,12 @@ listen?.("memory-synced", async (ev) => {
   const [r, manual] = ev.payload || [];
   if (!r) return;
   const got = r.pulled.length + r.merged.length;
-  if (r.conflicts) toast(`Память: ${r.conflicts} ${plural(r.conflicts, "конфликт", "конфликта", "конфликтов")} — запись изменена на двух компьютерах. Откройте «Память проектов», чтобы выбрать.`, true);
+  if (r.conflicts) toast(`Memory: ${r.conflicts} ${plural(r.conflicts, "conflict", "conflicts")} — an entry was changed on two computers. Open Project memory to choose.`, true);
   else if (manual || got) {
-    toast(r.offline ? "Нет связи с репозиторием — синхронизируем, когда появится сеть"
-      : got ? `Память обновлена: пришло ${got} ${plural(got, "изменение", "изменения", "изменений")} с другого компьютера`
-      : r.pushed.length ? `Память отправлена: ${r.pushed.length} ${plural(r.pushed.length, "файл", "файла", "файлов")}`
-      : "Память синхронизирована, изменений нет");
+    toast(r.offline ? "Can't reach the repository — will sync when you're back online"
+      : got ? `Memory updated: ${got} ${plural(got, "change", "changes")} from another computer`
+      : r.pushed.length ? `Memory uploaded: ${r.pushed.length} ${plural(r.pushed.length, "file", "files")}`
+      : "Memory is in sync, no changes");
   }
 });
 listen?.("memory-error", async (ev) => {
@@ -98,10 +96,10 @@ listen?.("memory-error", async (ev) => {
   renderMemory();
   refreshMemoryModal();
   const [err, manual] = ev.payload || [];
-  if (manual) toast(`Память: ${err}`, true);
+  if (manual) toast(`Memory: ${err}`, true);
 });
 
-/* ---------------------------------------------------------------- окно «Память проектов» */
+/* ---------------------------------------------------------------- "Project memory" window */
 let memModalOpen = false;
 
 function memoryModalHtml() {
@@ -112,28 +110,28 @@ function memoryModalHtml() {
     return `<li class="mem-row ${p.enabled ? "" : "off"}">
       ${remoteOnly
         ? `<span class="mem-check"></span>`
-        : `<input type="checkbox" class="mem-check" data-memkey="${esc(p.key)}" data-temp="${p.temporary}" ${p.enabled ? "checked" : ""} aria-label="Синхронизировать ${esc(p.name)}">`}
+        : `<input type="checkbox" class="mem-check" data-memkey="${esc(p.key)}" data-temp="${p.temporary}" ${p.enabled ? "checked" : ""} aria-label="Sync ${esc(p.name)}">`}
       <span class="mem-name" title="${esc(p.cwd || p.folder || "")}">${esc(p.name)}<span class="muted small"> ${esc(p.key)}</span></span>
-      <span class="mem-files muted small">${p.files ? `${p.files} ${plural(p.files, "файл", "файла", "файлов")}` : ""}</span>
+      <span class="mem-files muted small">${p.files ? `${p.files} ${plural(p.files, "file", "files")}` : ""}</span>
       <span class="mem-state ${m.cls}">${m.icon} ${m.text}</span>
-      ${remoteOnly ? `<button data-memmap="${esc(p.key)}">Указать папку…</button>` : ""}
+      ${remoteOnly ? `<button data-memmap="${esc(p.key)}">Choose folder…</button>` : ""}
     </li>`;
   }).join("");
-  return `<h3>Память проектов</h3>
-    <p>Записи памяти Claude из папок проектов синхронизируются через <b>${s.web_url ? `<a href="#" data-url="${esc(s.web_url)}">${esc(s.web_url.replace("https://", ""))}</a>` : esc(s.repo_url || "")}</b>.
-       Этот компьютер: <b>${esc(s.host)}</b>. Токены входа и история чатов не отправляются — только папки <code>memory/</code>.</p>
+  return `<h3>Project memory</h3>
+    <p>Claude memory entries from your project folders are synced through <b>${s.web_url ? `<a href="#" data-url="${esc(s.web_url)}">${esc(s.web_url.replace("https://", ""))}</a>` : esc(s.repo_url || "")}</b>.
+       This computer: <b>${esc(s.host)}</b>. Sign-in tokens and chat history are never uploaded — only <code>memory/</code> folders.</p>
     <div class="mem-head">
-      <label class="check"><input type="checkbox" id="mem-auto" ${s.auto ? "checked" : ""}> Автоматически: при изменениях и раз в 5 минут</label>
+      <label class="check"><input type="checkbox" id="mem-auto" ${s.auto ? "checked" : ""}> Automatically: on changes and every 5 minutes</label>
       <span class="spacer"></span>
-      <button class="primary" id="mem-sync-now" ${s.syncing || mem.busy ? "disabled" : ""}>${s.syncing || mem.busy ? "Синхронизирую…" : "Синхронизировать сейчас"}</button>
+      <button class="primary" id="mem-sync-now" ${s.syncing || mem.busy ? "disabled" : ""}>${s.syncing || mem.busy ? "Syncing…" : "Sync now"}</button>
     </div>
-    <div class="mem-sub">${s.last_error ? `<span class="warn">${esc(s.last_error)}</span>` : s.last_sync_ms ? `Последняя синхронизация ${esc(ago(s.last_sync_ms))}.` : ""}</div>
-    ${s.conflicts.length ? `<button class="mem-alert" data-conflicts>⚠ ${s.conflicts.length} ${plural(s.conflicts.length, "конфликт", "конфликта", "конфликтов")} — разобрать</button>` : ""}
-    <ul class="mem-list">${rows || `<li class="muted">Пока нет проектов с памятью.</li>`}</ul>
-    <p class="small">Временные папки приложения Claude по умолчанию не синхронизируются — включите галочкой, если нужно.</p>
+    <div class="mem-sub">${s.last_error ? `<span class="warn">${esc(s.last_error)}</span>` : s.last_sync_ms ? `Last synced ${esc(ago(s.last_sync_ms))}.` : ""}</div>
+    ${s.conflicts.length ? `<button class="mem-alert" data-conflicts>⚠ ${s.conflicts.length} ${plural(s.conflicts.length, "conflict", "conflicts")} — resolve</button>` : ""}
+    <ul class="mem-list">${rows || `<li class="muted">No projects with memory yet.</li>`}</ul>
+    <p class="small">The Claude app's temporary folders aren't synced by default — tick them if you need them.</p>
     <div class="buttons">
-      <button class="danger" data-disconnect style="margin-right:auto">Отключить на этом компьютере</button>
-      <button data-x class="primary">Готово</button>
+      <button class="danger" data-disconnect style="margin-right:auto">Disconnect this computer</button>
+      <button data-x class="primary">Done</button>
     </div>`;
 }
 
@@ -172,41 +170,41 @@ function bindMemoryModal(card, close) {
       const path = await invoke("pick_folder", { start: null }).catch(() => null);
       if (!path) return;
       mem.status = await call("memory_map", { key: b.dataset.memmap, projectPath: path });
-      toast(`«${b.dataset.memmap}» → ${path}. Забираю память…`);
+      toast(`“${b.dataset.memmap}” → ${path}. Fetching memory…`);
       refreshMemoryModal();
     };
   });
   card.querySelector("[data-disconnect]").onclick = async () => {
     memModalOpen = false;
-    const ok = await choose("Отключить синхронизацию памяти?",
-      `<p>Этот компьютер перестанет отправлять и получать память. Записи памяти в проектах и репозиторий останутся как есть — подключиться снова можно в любой момент.</p>`,
-      [{ label: "Отмена", value: false }, { label: "Отключить", value: true, cls: "danger" }]);
+    const ok = await choose("Turn off memory sync?",
+      `<p>This computer will stop uploading and receiving memory. Memory entries in your projects and the repository stay as they are — you can reconnect at any time.</p>`,
+      [{ label: "Cancel", value: false }, { label: "Disconnect", value: true, cls: "danger" }]);
     if (!ok) return;
     mem.status = await call("memory_disconnect");
     renderMemory();
   };
 }
 
-/* ---------------------------------------------------------------- конфликты */
+/* ---------------------------------------------------------------- conflicts */
 async function openConflicts() {
   await loadMemory();
   const list = mem.status?.conflicts || [];
-  if (!list.length) return toast("Конфликтов нет");
+  if (!list.length) return toast("No conflicts");
   const c = list[0];
   const r = await new Promise((resolve) => {
-    modal(`<h3>Запись изменена на двух компьютерах</h3>
-      <p><b>${esc(c.name)}</b> · <code>${esc(c.file)}</code>${list.length > 1 ? ` · ещё ${list.length - 1}` : ""}</p>
+    modal(`<h3>Entry changed on two computers</h3>
+      <p><b>${esc(c.name)}</b> · <code>${esc(c.file)}</code>${list.length > 1 ? ` · ${list.length - 1} more` : ""}</p>
       <div class="diff">
-        <div><div class="diff-head">Этот компьютер</div><pre>${esc(c.local_text)}</pre></div>
-        <div><div class="diff-head">${esc(c.remote_host || "Другой компьютер")}</div><pre>${esc(c.remote_text)}</pre></div>
+        <div><div class="diff-head">This computer</div><pre>${esc(c.local_text)}</pre></div>
+        <div><div class="diff-head">${esc(c.remote_host || "The other computer")}</div><pre>${esc(c.remote_text)}</pre></div>
       </div>
       <div class="buttons">
-        <button data-c="" style="margin-right:auto">Позже</button>
-        <button data-c="remote">Взять с ${esc(c.remote_host || "другого компьютера")}</button>
-        <button data-c="local">Оставить эту</button>
-        <button data-c="both" class="primary">Оставить обе</button>
+        <button data-c="" style="margin-right:auto">Later</button>
+        <button data-c="remote">Take from ${esc(c.remote_host || "the other computer")}</button>
+        <button data-c="local">Keep this one</button>
+        <button data-c="both" class="primary">Keep both</button>
       </div>
-      <p class="after">«Оставить обе» — обе версии окажутся в одной записи, потом её можно поправить. Заменённая версия сохраняется в корзине CC Deck.</p>`,
+      <p class="after">“Keep both” puts both versions into one entry so you can tidy it up later. The replaced version is saved to the CC Deck trash.</p>`,
       (card, close) => {
         card.querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { close(); resolve(b.dataset.c || null); }));
       }, () => resolve(null));
@@ -214,15 +212,15 @@ async function openConflicts() {
   });
   if (!r) return;
   await call("memory_resolve", { key: c.key, file: c.file, choice: r });
-  toast("Готово — отправляю выбранную версию");
+  toast("Done — uploading the chosen version");
   if (list.length > 1) setTimeout(openConflicts, 400);
 }
 
-/* ---------------------------------------------------------------- мастер подключения */
+/* ---------------------------------------------------------------- connect wizard */
 const PROVIDERS = {
-  github: { name: "GitHub", host: "github.com", cli: "gh", newUrl: "https://github.com/new?name=claude-memory&visibility=private&description=%D0%9F%D0%B0%D0%BC%D1%8F%D1%82%D1%8C+Claude+Code" },
+  github: { name: "GitHub", host: "github.com", cli: "gh", newUrl: "https://github.com/new?name=claude-memory&visibility=private&description=Claude+Code+memory" },
   gitlab: { name: "GitLab", host: "gitlab.com", cli: "glab", newUrl: "https://gitlab.com/projects/new#blank_project" },
-  other: { name: "Другой git", host: "", cli: null, newUrl: null },
+  other: { name: "Other git", host: "", cli: null, newUrl: null },
 };
 
 async function connectWizard() {
@@ -232,7 +230,7 @@ async function connectWizard() {
     card.innerHTML = wizardHtml(w);
     bindWizard(card, w, render);
   };
-  modal(`<h3>Синхронизация памяти</h3><p>Проверяю, что есть на этом компьютере…</p>`, null);
+  modal(`<h3>Memory sync</h3><p>Checking what's installed on this computer…</p>`, null);
   $("#modal-card").classList.add("wide");
   w.tools = await invoke("memory_tools").catch(() => ({ git: false }));
   w.step = w.tools.git ? "provider" : "nogit";
@@ -240,63 +238,63 @@ async function connectWizard() {
 }
 
 function wizardHtml(w) {
-  const steps = `<ol class="wiz-steps"><li class="${w.step === "provider" ? "on" : ""}">Где хранить</li><li class="${w.step === "repo" ? "on" : ""}">Репозиторий</li><li class="${w.step === "check" ? "on" : ""}">Проверка</li></ol>`;
-  const intro = `<p>Память Claude хранится в папках проектов на каждом компьютере. Чтобы она была одинаковой везде, CC Deck держит её копию в вашем <b>приватном</b> git-репозитории и синхронизирует сам.</p>`;
+  const steps = `<ol class="wiz-steps"><li class="${w.step === "provider" ? "on" : ""}">Where to store</li><li class="${w.step === "repo" ? "on" : ""}">Repository</li><li class="${w.step === "check" ? "on" : ""}">Check</li></ol>`;
+  const intro = `<p>Claude keeps memory in each project's folder on every computer. To make it the same everywhere, CC Deck keeps a copy in your <b>private</b> git repository and syncs it for you.</p>`;
   if (w.step === "nogit") {
     const mac = navigator.userAgent.includes("Mac");
-    return `<h3>Нужен Git</h3>
-      <p>Для синхронизации памяти нужен Git — его пока нет на этом компьютере.</p>
-      <p>${mac ? `Откройте Терминал и выполните <code>xcode-select --install</code>.`
-        : `Установите Git для Windows: <a href="#" data-url="https://git-scm.com/download/win">git-scm.com</a> (все пункты по умолчанию) или в терминале <code>winget install Git.Git</code>.`}</p>
-      <div class="buttons"><button data-x>Отмена</button><button class="primary" data-recheck>Проверить снова</button></div>`;
+    return `<h3>Git is required</h3>
+      <p>Memory sync needs Git, and it isn't installed on this computer yet.</p>
+      <p>${mac ? `Open Terminal and run <code>xcode-select --install</code>.`
+        : `Install Git for Windows: <a href="#" data-url="https://git-scm.com/download/win">git-scm.com</a> (keep all the defaults), or run <code>winget install Git.Git</code> in a terminal.`}</p>
+      <div class="buttons"><button data-x>Cancel</button><button class="primary" data-recheck>Check again</button></div>`;
   }
   if (w.step === "provider") {
-    return `<h3>Синхронизация памяти</h3>${steps}${intro}
-      <p><b>Где хранить?</b></p>
+    return `<h3>Memory sync</h3>${steps}${intro}
+      <p><b>Where should it be stored?</b></p>
       <div class="wiz-choices">
         ${Object.entries(PROVIDERS).map(([id, p]) => `<button class="wiz-choice" data-provider="${id}">
-          <b>${p.name}</b><span class="muted small">${id === "other" ? "свой сервер, Bitbucket, Gitea — по адресу репозитория"
-            : w.tools[p.cli] ? `вход выполнен: ${esc(w.tools[p.cli])}` : "понадобится аккаунт " + p.name}</span></button>`).join("")}
+          <b>${p.name}</b><span class="muted small">${id === "other" ? "your own server, Bitbucket, Gitea — by repository URL"
+            : w.tools[p.cli] ? `signed in: ${esc(w.tools[p.cli])}` : "you'll need a " + p.name + " account"}</span></button>`).join("")}
       </div>
-      <div class="buttons"><button data-x>Отмена</button></div>`;
+      <div class="buttons"><button data-x>Cancel</button></div>`;
   }
   const p = PROVIDERS[w.provider];
   if (w.step === "repo") {
     const login = p.cli && w.tools[p.cli];
-    return `<h3>Репозиторий для памяти</h3>${steps}
+    return `<h3>Memory repository</h3>${steps}
       ${login ? `<div class="wiz-box">
-          <b>Создать новый приватный репозиторий</b>
-          <p class="small">В аккаунте <b>${esc(login)}</b> ${p.name} — через установленный <code>${p.cli}</code>. Проверьте, что это нужный аккаунт (не рабочий, если память личная).</p>
-          <div class="wiz-row"><input type="text" id="wiz-name" value="${esc(w.name)}" aria-label="Имя репозитория"><button class="primary" data-create ${w.busy ? "disabled" : ""}>${w.busy ? "Создаю…" : "Создать приватный"}</button></div>
+          <b>Create a new private repository</b>
+          <p class="small">In the <b>${esc(login)}</b> ${p.name} account, using the installed <code>${p.cli}</code>. Make sure it's the right account (not your work one if this memory is personal).</p>
+          <div class="wiz-row"><input type="text" id="wiz-name" value="${esc(w.name)}" aria-label="Repository name"><button class="primary" data-create ${w.busy ? "disabled" : ""}>${w.busy ? "Creating…" : "Create private"}</button></div>
         </div>` : p.newUrl ? `<div class="wiz-box">
-          <b>Создайте пустой приватный репозиторий</b>
-          <p class="small">Откроется страница ${p.name}. Назовите его, например, <code>claude-memory</code>, выберите <b>Private</b>, ничего не добавляйте (без README) и нажмите «Create». Потом скопируйте адрес репозитория и вставьте ниже.</p>
-          <button data-url="${esc(p.newUrl)}">Открыть ${p.name} ↗</button>
+          <b>Create an empty private repository</b>
+          <p class="small">A ${p.name} page will open. Name it something like <code>claude-memory</code>, choose <b>Private</b>, don't add anything (no README), and click “Create”. Then copy the repository URL and paste it below.</p>
+          <button data-url="${esc(p.newUrl)}">Open ${p.name} ↗</button>
         </div>` : ""}
       <div class="wiz-box">
-        <b>${login || p.newUrl ? "Или у меня уже есть репозиторий" : "Адрес репозитория"}</b>
-        <div class="wiz-row"><input type="text" id="wiz-url" placeholder="${p.host ? `https://${p.host}/имя/claude-memory.git` : "https://… или git@…"}" value="${esc(w.url)}" aria-label="Адрес репозитория">
-          <button class="${login ? "" : "primary"}" data-checkurl ${w.busy ? "disabled" : ""}>Проверить</button></div>
-        <p class="small">Подойдёт адрес из кнопки «Code» / «Clone» на странице репозитория. Если ${p.name || "сервис"} попросит войти — откроется окно входа.</p>
+        <b>${login || p.newUrl ? "Or use a repository I already have" : "Repository URL"}</b>
+        <div class="wiz-row"><input type="text" id="wiz-url" placeholder="${p.host ? `https://${p.host}/you/claude-memory.git` : "https://… or git@…"}" value="${esc(w.url)}" aria-label="Repository URL">
+          <button class="${login ? "" : "primary"}" data-checkurl ${w.busy ? "disabled" : ""}>Check</button></div>
+        <p class="small">Use the URL from the “Code” / “Clone” button on the repository page. If ${p.name || "the service"} asks you to sign in, a sign-in window will open.</p>
       </div>
-      <div class="buttons"><button data-back>Назад</button><button data-x>Отмена</button></div>`;
+      <div class="buttons"><button data-back>Back</button><button data-x>Cancel</button></div>`;
   }
   if (w.step === "check") {
     const c = w.check || {};
-    const priv = c.private === true ? `<li class="ok">✓ Репозиторий приватный</li>`
-      : c.private === false ? `<li class="bad">✗ Репозиторий <b>публичный</b> — память туда отправлять нельзя. Сделайте его приватным в настройках репозитория или создайте новый.</li>`
-      : `<li class="warn">? Не удалось проверить, приватный ли он. <label class="check"><input type="checkbox" id="wiz-sure"> Я уверен, что репозиторий приватный</label></li>`;
+    const priv = c.private === true ? `<li class="ok">✓ The repository is private</li>`
+      : c.private === false ? `<li class="bad">✗ The repository is <b>public</b> — memory can't be uploaded there. Make it private in the repository settings or create a new one.</li>`
+      : `<li class="warn">? Couldn't check whether it's private. <label class="check"><input type="checkbox" id="wiz-sure"> I'm sure this repository is private</label></li>`;
     const ok = c.reachable && c.private === true;
-    return `<h3>Проверка репозитория</h3>${steps}
+    return `<h3>Checking the repository</h3>${steps}
       <p><code>${esc(w.url)}</code></p>
-      ${w.busy ? `<p><span class="spin">⟳</span> Проверяю… Если появится окно входа — войдите.</p>` : `<ul class="wiz-checks">
-        ${c.reachable ? `<li class="ok">✓ Доступ есть</li>` : `<li class="bad">✗ ${esc(c.error || "Нет доступа")}</li>`}
+      ${w.busy ? `<p><span class="spin">⟳</span> Checking… If a sign-in window appears, sign in.</p>` : `<ul class="wiz-checks">
+        ${c.reachable ? `<li class="ok">✓ Access granted</li>` : `<li class="bad">✗ ${esc(c.error || "No access")}</li>`}
         ${priv}
-        ${c.reachable ? (c.empty ? `<li class="ok">✓ Репозиторий пустой — это первый компьютер: отправим память всех проектов.</li>`
-          : `<li class="ok">✓ В репозитории уже есть данные — подключим этот компьютер и заберём память. Проекты сопоставим автоматически по адресу их git-репозитория.</li>`) : ""}
+        ${c.reachable ? (c.empty ? `<li class="ok">✓ The repository is empty — this is your first computer, so memory from all projects will be uploaded.</li>`
+          : `<li class="ok">✓ The repository already has data — this computer will be connected and its memory fetched. Projects are matched automatically by their git repository URL.</li>`) : ""}
       </ul>`}
-      <div class="buttons"><button data-back>Назад</button><button data-x>Отмена</button>
-        <button class="primary" data-connect ${!ok || w.busy ? "disabled" : ""}>Подключить</button></div>`;
+      <div class="buttons"><button data-back>Back</button><button data-x>Cancel</button>
+        <button class="primary" data-connect ${!ok || w.busy ? "disabled" : ""}>Connect</button></div>`;
   }
   return "";
 }
@@ -322,7 +320,7 @@ function bindWizard(card, w, rerender) {
     w.busy = true; rerender();
     try {
       w.url = await invoke("memory_create_repo", { tool: PROVIDERS[w.provider].cli, name: w.name });
-      toast(`Создан приватный репозиторий ${w.name}`);
+      toast(`Created private repository ${w.name}`);
       w.busy = false;
       await check();
     } catch (e) {
@@ -332,7 +330,7 @@ function bindWizard(card, w, rerender) {
   });
   q("[data-checkurl]")?.addEventListener("click", () => {
     w.url = q("#wiz-url").value.trim();
-    if (!w.url) return toast("Вставьте адрес репозитория", true);
+    if (!w.url) return toast("Paste the repository URL", true);
     check();
   });
   q("#wiz-url")?.addEventListener("keydown", (e) => { if (e.key === "Enter") q("[data-checkurl]").click(); });
@@ -343,7 +341,7 @@ function bindWizard(card, w, rerender) {
       mem.status = await invoke("memory_connect", { url: w.url });
       closeModalByUser();
       renderMemory();
-      toast("Синхронизация памяти подключена — первая синхронизация уже идёт");
+      toast("Memory sync is connected — the first sync is already running");
       setTimeout(openMemory, 300);
     } catch (e) {
       w.busy = false; rerender();
@@ -352,7 +350,7 @@ function bindWizard(card, w, rerender) {
   });
 }
 
-/* ---------------------------------------------------------------- запуск */
+/* ---------------------------------------------------------------- startup */
 window.addEventListener("focus", async () => { await loadMemory(); renderMemory(); });
 setInterval(async () => { await loadMemory(); renderMemory(); }, 30000);
 loadMemory().then(() => { renderMemory(); renderProjectBar(); });

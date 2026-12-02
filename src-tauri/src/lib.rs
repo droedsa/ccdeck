@@ -26,9 +26,9 @@ struct AppState {
     cfg: Mutex<Config>,
     cfg_path: PathBuf,
     cache: Mutex<Cache>,
-    /// лимиты, полученные с сервера: accountId -> (когда запрашивали, последний успешный результат)
+    /// usage limits from the server: accountId -> (when requested, last successful result)
     live_usage: Mutex<HashMap<String, (std::time::Instant, Option<accounts::Usage>)>>,
-    /// проверенные по токену профили: accountId -> профиль (сохраняются в profiles.json)
+    /// profiles verified by token: accountId -> profile (saved to profiles.json)
     profiles: Mutex<HashMap<String, usage::Profile>>,
 }
 
@@ -46,7 +46,7 @@ impl AppState {
         cfg.save(&self.cfg_path)
     }
     fn account(&self, id: &str) -> Result<Account, String> {
-        self.cfg().find(id).cloned().ok_or_else(|| format!("Нет аккаунта {id}"))
+        self.cfg().find(id).cloned().ok_or_else(|| format!("Account not found: {id}"))
     }
     fn config_dirs(&self) -> Vec<(String, PathBuf)> {
         self.cfg().accounts.iter().map(|a| (a.id.clone(), a.config_dir())).collect()
@@ -56,7 +56,7 @@ impl AppState {
             .lock()
             .unwrap()
             .get_by_id(id)
-            .ok_or_else(|| "Сессия не найдена — обновите список".to_string())
+            .ok_or_else(|| "Session not found. Refresh the list.".to_string())
     }
 }
 
@@ -64,7 +64,7 @@ fn err(app: &AppHandle, e: impl ToString) {
     let _ = app.emit("app-error", e.to_string());
 }
 
-// ------------------------------------------------------------------ аккаунты
+// ------------------------------------------------------------------ accounts
 
 #[tauri::command]
 fn get_accounts(state: State<AppState>) -> Vec<AccountStatus> {
@@ -76,7 +76,7 @@ fn get_accounts(state: State<AppState>) -> Vec<AccountStatus> {
         .iter()
         .map(|a| {
             let mut st = accounts::status(a);
-            // кто вошёл на самом деле — из профиля по токену, если вход с тех пор не меняли
+            // who is actually signed in: from the token-verified profile, if the sign-in hasn't changed since
             if let Some(p) = profiles.get(&a.id) {
                 if p.creds_mtime == usage::creds_mtime(&a.config_dir()) || p.creds_mtime == 0 {
                     st.email = p.email.clone().or(st.email);
@@ -86,7 +86,7 @@ fn get_accounts(state: State<AppState>) -> Vec<AccountStatus> {
                     st.verified = true;
                 }
             }
-            // свежие данные с сервера важнее кэша Claude Code, если они новее
+            // fresh server data wins over Claude Code's cache when it's newer
             if let Some((_, Some(u))) = live.get(&a.id) {
                 let cache_ms = st.usage.as_ref().and_then(|c| c.fetched_ms).unwrap_or(0);
                 if u.fetched_ms.unwrap_or(0) >= cache_ms {
@@ -98,11 +98,11 @@ fn get_accounts(state: State<AppState>) -> Vec<AccountStatus> {
         .collect()
 }
 
-/// Проверить лимиты аккаунта на сервере (не чаще раза в минуту).
+/// Check the account's usage limits on the server (at most once a minute).
 #[tauri::command]
 async fn refresh_usage(state: State<'_, AppState>, account_id: String) -> Result<accounts::Usage, String> {
     let acc = state.account(&account_id)?;
-    // если вход сменили (данные входа изменились после проверки профиля) — проверяем сразу
+    // if the sign-in changed (credentials changed after the profile check), check right away
     let creds_changed = state
         .profiles
         .lock()
@@ -113,7 +113,7 @@ async fn refresh_usage(state: State<'_, AppState>, account_id: String) -> Result
     if let Some((t, last)) = state.live_usage.lock().unwrap().get(&account_id).cloned() {
         if !creds_changed && t.elapsed() < Duration::from_secs(60) {
             return last.ok_or_else(|| {
-                format!("Только что проверяли — попробуйте через {} с.", 60 - t.elapsed().as_secs())
+                format!("Just checked. Try again in {} s.", 60 - t.elapsed().as_secs())
             });
         }
     }
@@ -121,7 +121,7 @@ async fn refresh_usage(state: State<'_, AppState>, account_id: String) -> Result
     let (prof, res) = tauri::async_runtime::spawn_blocking(move || (usage::fetch_profile(&dir), usage::fetch(&dir)))
         .await
         .map_err(|e| e.to_string())?;
-    // профиль, если получен, — сохраняем (переживёт перезапуск и истечение токена)
+    // save the profile if we got one (survives restarts and token expiry)
     if let Ok(p) = prof {
         let mut ps = state.profiles.lock().unwrap();
         ps.insert(account_id.clone(), p);
@@ -146,6 +146,7 @@ async fn refresh_usage(state: State<'_, AppState>, account_id: String) -> Result
 #[tauri::command]
 fn suggest_dir(name: String) -> String {
     let n = name.to_lowercase();
+    // match both Russian ("лич" = personal, "раб" = work) and English account names
     let suffix = if n.contains("лич") || n.contains("perso") || n.contains("home") {
         "personal"
     } else if n.contains("раб") || n.contains("work") {
@@ -161,7 +162,7 @@ fn add_account(app: AppHandle, state: State<AppState>, name: String, dir: String
     let name = name.trim().to_string();
     let dir = dir.trim().to_string();
     if name.is_empty() || dir.is_empty() {
-        return Err("Укажите название и папку".into());
+        return Err("Enter a name and a folder".into());
     }
     let report = accounts::prepare_dir(Path::new(&dir))?;
     state.update(|cfg| {
@@ -184,14 +185,14 @@ fn add_account(app: AppHandle, state: State<AppState>, name: String, dir: String
 fn repair_account(state: State<AppState>, id: String) -> Result<Vec<String>, String> {
     match state.account(&id)?.dir {
         Some(d) => accounts::prepare_dir(Path::new(&d)),
-        None => Ok(vec!["Основной аккаунт не требует настройки".into()]),
+        None => Ok(vec!["The default account needs no setup".into()]),
     }
 }
 
 #[tauri::command]
 fn update_account(app: AppHandle, state: State<AppState>, id: String, name: String, color: String) -> Result<(), String> {
     state.update(|cfg| {
-        let a = cfg.accounts.iter_mut().find(|a| a.id == id).ok_or("Нет такого аккаунта")?;
+        let a = cfg.accounts.iter_mut().find(|a| a.id == id).ok_or("Account not found")?;
         a.name = name.trim().to_string();
         a.color = color;
         Ok(())
@@ -204,7 +205,7 @@ fn update_account(app: AppHandle, state: State<AppState>, id: String, name: Stri
 fn remove_account(app: AppHandle, state: State<AppState>, id: String) -> Result<(), String> {
     state.update(|cfg| {
         if cfg.find(&id).map(|a| a.dir.is_none()).unwrap_or(false) {
-            return Err("Основной аккаунт убрать нельзя".into());
+            return Err("The default account can't be removed".into());
         }
         cfg.accounts.retain(|a| a.id != id);
         cfg.bindings.retain(|_, a| *a != id);
@@ -221,7 +222,7 @@ fn remove_account(app: AppHandle, state: State<AppState>, id: String) -> Result<
 #[tauri::command]
 fn set_default_account(app: AppHandle, state: State<AppState>, id: String) -> Result<(), String> {
     state.update(|cfg| {
-        cfg.find(&id).ok_or("Нет такого аккаунта")?;
+        cfg.find(&id).ok_or("Account not found")?;
         cfg.default_account = Some(id);
         Ok(())
     })?;
@@ -229,14 +230,14 @@ fn set_default_account(app: AppHandle, state: State<AppState>, id: String) -> Re
     Ok(())
 }
 
-/// Привязать папку проекта к аккаунту (None — снять привязку, будет аккаунт по умолчанию).
+/// Bind a project folder to an account (None removes the binding, so the default account is used).
 #[tauri::command]
 fn set_binding(app: AppHandle, state: State<AppState>, path: String, account_id: Option<String>) -> Result<(), String> {
     state.update(|cfg| {
         let key = norm_path(&path);
         match account_id {
             Some(id) => {
-                cfg.find(&id).ok_or("Нет такого аккаунта")?;
+                cfg.find(&id).ok_or("Account not found")?;
                 cfg.bindings.insert(key, id);
             }
             None => {
@@ -249,13 +250,13 @@ fn set_binding(app: AppHandle, state: State<AppState>, path: String, account_id:
     Ok(())
 }
 
-/// Аккаунт для отдельного чата (None — как у проекта).
+/// Account for a single chat (None means same as the project).
 #[tauri::command]
 fn set_chat_account(app: AppHandle, state: State<AppState>, session_id: String, account_id: Option<String>) -> Result<(), String> {
     state.update(|cfg| {
         match account_id {
             Some(id) => {
-                cfg.find(&id).ok_or("Нет такого аккаунта")?;
+                cfg.find(&id).ok_or("Account not found")?;
                 cfg.chat_bindings.insert(session_id, id);
             }
             None => {
@@ -271,10 +272,10 @@ fn set_chat_account(app: AppHandle, state: State<AppState>, session_id: String, 
 #[tauri::command]
 fn login(state: State<AppState>, account_id: String) -> Result<(), String> {
     let acc = state.account(&account_id)?;
-    launch_terminal(&acc, &accounts::home(), vec!["auth".into(), "login".into()], format!("Вход: {}", acc.name))
+    launch_terminal(&acc, &accounts::home(), vec!["auth".into(), "login".into()], format!("Sign in: {}", acc.name))
 }
 
-// ------------------------------------------------------------------ сессии
+// ------------------------------------------------------------------ sessions
 
 #[tauri::command]
 async fn list_sessions(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<SessionInfo>, String> {
@@ -301,7 +302,7 @@ struct Runtime {
     bindings: HashMap<String, String>,
     chat_bindings: HashMap<String, String>,
     default_account: String,
-    /// последние запуски Claude из VS Code через обёртку
+    /// recent Claude launches from VS Code through the wrapper
     wrap_log: Vec<wrap::LogEntry>,
     windows: bool,
 }
@@ -336,7 +337,7 @@ fn reveal(path: String) -> Result<(), String> {
     launch::reveal(Path::new(&path))
 }
 
-// ------------------------------------------------------------------ терминал
+// ------------------------------------------------------------------ terminal
 
 fn launch_terminal(acc: &Account, cwd: &Path, args: Vec<String>, title: String) -> Result<(), String> {
     let exe = cli::require()?.path;
@@ -366,14 +367,14 @@ fn claude_status() -> ClaudeStatus {
     }
 }
 
-/// Открыть терминал с официальной командой установки Claude Code.
+/// Open a terminal with the official Claude Code install command.
 #[tauri::command]
 fn install_claude() -> Result<(), String> {
     launch::open(launch::Launch {
         cwd: &accounts::home(),
         config_dir: None,
         args: vec![],
-        title: "Установка Claude Code".into(),
+        title: "Installing Claude Code".into(),
         exe: PathBuf::from("claude"),
         raw: Some(cli::install_command().into()),
     })
@@ -388,10 +389,10 @@ fn session_label(s: &SessionInfo) -> String {
     s.title.clone().or(s.first_prompt.clone()).unwrap_or_else(|| s.id.clone())
 }
 
-/// Продолжить сессию в терминале. Без account_id — аккаунт проекта.
+/// Resume a session in the terminal. Without account_id, the project's account is used.
 fn resume_in_terminal(state: &AppState, session_id: &str, account_id: Option<&str>) -> Result<String, String> {
     let info = state.session(session_id)?;
-    let cwd = info.cwd.clone().ok_or("У сессии не записана папка проекта")?;
+    let cwd = info.cwd.clone().ok_or("This session has no project folder recorded")?;
     let acc = match account_id {
         Some(id) => state.account(id)?,
         None => state.cfg().account_for(&cwd, Some(session_id)).0.clone(),
@@ -427,17 +428,17 @@ fn new_session(state: State<AppState>, cwd: String, account_id: Option<String>, 
     Ok(acc.name)
 }
 
-/// Домашняя папка — для чата «без проекта» и как стартовая папка для новых проектов.
+/// Home folder: for chats without a project and as the starting folder for new projects.
 #[tauri::command]
 fn home_dir() -> String {
     accounts::home().to_string_lossy().to_string()
 }
 
-/// Системное окно выбора папки (None — отменили).
+/// System folder picker (None if canceled).
 #[tauri::command]
 async fn pick_folder(app: AppHandle, start: Option<String>) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    let mut d = app.dialog().file().set_title("Выберите папку");
+    let mut d = app.dialog().file().set_title("Choose a folder");
     if let Some(s) = start.filter(|s| Path::new(s).is_dir()) {
         d = d.set_directory(s);
     }
@@ -449,28 +450,28 @@ async fn pick_folder(app: AppHandle, start: Option<String>) -> Option<String> {
         .map(|p| p.to_string_lossy().to_string())
 }
 
-/// Создать папку нового проекта `parent/name`. Возвращает её путь.
+/// Create a new project folder `parent/name`. Returns its path.
 #[tauri::command]
 fn create_project(parent: String, name: String) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Укажите название проекта".into());
+        return Err("Enter a project name".into());
     }
     if name == "." || name == ".." || name.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
-        return Err("В названии нельзя использовать символы / \\ : * ? \" < > |".into());
+        return Err("The name can't contain / \\ : * ? \" < > |".into());
     }
     let parent = PathBuf::from(parent.trim());
     if !parent.is_dir() {
-        return Err(format!("Папка не найдена: {}", parent.display()));
+        return Err(format!("Folder not found: {}", parent.display()));
     }
     let dir = parent.join(name);
     if dir.exists() {
         let empty = dir.is_dir() && std::fs::read_dir(&dir).map(|mut r| r.next().is_none()).unwrap_or(false);
         if !empty {
-            return Err(format!("Папка «{name}» уже есть и не пустая. Выберите другое название или откройте её как существующую."));
+            return Err(format!("The folder “{name}” already exists and isn't empty. Choose another name or open it as an existing project."));
         }
     } else {
-        std::fs::create_dir(&dir).map_err(|e| format!("Не удалось создать папку: {e}"))?;
+        std::fs::create_dir(&dir).map_err(|e| format!("Couldn't create the folder: {e}"))?;
     }
     Ok(dir.to_string_lossy().to_string())
 }
@@ -523,7 +524,7 @@ fn connect_editors() -> Result<Vec<String>, String> {
         done.push(e.name);
     }
     if done.is_empty() {
-        return Err("Не найден VS Code / Cursor с расширением Claude Code".into());
+        return Err("Couldn't find VS Code / Cursor with the Claude Code extension".into());
     }
     Ok(done)
 }
@@ -538,12 +539,12 @@ fn disconnect_editors() -> Result<Vec<String>, String> {
     Ok(done)
 }
 
-/// Открыть папку проекта в редакторе и затем чат (существующий или новый).
-/// Работает в фоне: ждём окно с проектом, потом отправляем ссылку расширению.
+/// Open the project folder in the editor, then a chat (existing or new).
+/// Runs in the background: waits for the project window, then sends the link to the extension.
 fn open_chat_impl(app: &AppHandle, folder: String, session_id: Option<String>, editor: Option<String>) -> Result<(), String> {
     let folder_path = PathBuf::from(&folder);
     if !folder_path.is_dir() {
-        return Err(format!("Папка проекта не найдена: {folder}"));
+        return Err(format!("Project folder not found: {folder}"));
     }
     let eds: Vec<vscode::Editor> = vscode::editors()
         .into_iter()
@@ -554,7 +555,7 @@ fn open_chat_impl(app: &AppHandle, folder: String, session_id: Option<String>, e
         .and_then(|n| eds.iter().find(|e| e.name == n))
         .or_else(|| eds.first())
         .cloned()
-        .ok_or("Не найден VS Code с расширением Claude Code")?;
+        .ok_or("Couldn't find VS Code with the Claude Code extension")?;
 
     let name = folder_path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let was_open = vscode::window_open(&name);
@@ -575,7 +576,7 @@ fn open_chat_impl(app: &AppHandle, folder: String, session_id: Option<String>, e
         match was_open {
             Some(true) => std::thread::sleep(Duration::from_millis(500)),
             Some(false) => {
-                // ждём появления окна с проектом, затем даём расширению загрузиться
+                // wait for the project window to appear, then give the extension time to load
                 let mut ok = false;
                 for _ in 0..60 {
                     std::thread::sleep(Duration::from_millis(300));
@@ -595,38 +596,38 @@ fn open_chat_impl(app: &AppHandle, folder: String, session_id: Option<String>, e
     Ok(())
 }
 
-/// Открыть папку проекта в редакторе (без нового чата). Все прежние чаты проекта
-/// видны во вкладке Claude, аккаунт выбирает обёртка по привязке проекта.
+/// Open the project folder in the editor (no new chat). All earlier project chats
+/// show in the Claude tab; the wrapper picks the account from the project binding.
 #[tauri::command]
 fn open_project(folder: String) -> Result<String, String> {
     let path = PathBuf::from(&folder);
     if !path.is_dir() {
-        return Err(format!("Папка проекта не найдена: {folder}"));
+        return Err(format!("Project folder not found: {folder}"));
     }
     let ed = vscode::editors()
         .into_iter()
         .find(|e| e.has_extension && vscode::exe(&e.name).is_some())
-        .ok_or("Не найден VS Code с расширением Claude Code")?;
+        .ok_or("Couldn't find VS Code with the Claude Code extension")?;
     vscode::open_folder(&ed.name, &path)?;
     Ok(ed.name)
 }
 
-/// Установленные редакторы (VS Code, Zed, JetBrains…).
+/// Installed editors (VS Code, Zed, JetBrains…).
 #[tauri::command]
 async fn list_editors() -> Result<Vec<editors::EditorApp>, String> {
     tauri::async_runtime::spawn_blocking(editors::detect).await.map_err(|e| e.to_string())
 }
 
-/// Открыть проект в выбранном редакторе. Для VS Code аккаунт выбирает обёртка,
-/// остальным редакторам передаём CLAUDE_CONFIG_DIR аккаунта проекта.
+/// Open the project in the chosen editor. For VS Code the wrapper picks the account;
+/// other editors get the project account's CLAUDE_CONFIG_DIR.
 #[tauri::command]
 async fn open_in_editor(state: State<'_, AppState>, editor_id: String, folder: String) -> Result<editors::EditorApp, String> {
     let path = PathBuf::from(&folder);
     if !path.is_dir() {
-        return Err(format!("Папка проекта не найдена: {folder}"));
+        return Err(format!("Project folder not found: {folder}"));
     }
     let list = tauri::async_runtime::spawn_blocking(editors::detect).await.map_err(|e| e.to_string())?;
-    let app = list.into_iter().find(|e| e.id == editor_id).ok_or("Редактор не найден — возможно, его удалили")?;
+    let app = list.into_iter().find(|e| e.id == editor_id).ok_or("Editor not found. It may have been uninstalled.")?;
     if app.kind == "vscode" {
         vscode::open_folder(&app.name, &path)?;
     } else {
@@ -642,7 +643,7 @@ fn open_chat(app: AppHandle, folder: String, session_id: Option<String>, editor:
     open_chat_impl(&app, folder, session_id, editor)
 }
 
-// ------------------------------------------------------------------ обновления
+// ------------------------------------------------------------------ updates
 
 #[derive(Serialize)]
 struct UpdateInfo {
@@ -656,7 +657,7 @@ fn app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
-/// Проверить, есть ли новая версия (None — актуальная).
+/// Check for a new version (None if up to date).
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
     use tauri_plugin_updater::UpdaterExt;
@@ -673,7 +674,7 @@ async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
     }))
 }
 
-/// Скачать, проверить подпись, установить и перезапустить.
+/// Download, verify the signature, install and restart.
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
@@ -683,7 +684,7 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
         .check()
         .await
         .map_err(|e| e.to_string())?
-        .ok_or("Обновлений нет")?;
+        .ok_or("No updates available")?;
     let progress = app.clone();
     let mut done: usize = 0;
     update
@@ -701,7 +702,7 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     app.restart();
 }
 
-// ------------------------------------------------------------------ трей
+// ------------------------------------------------------------------ tray
 
 const TRAY_RECENT: usize = 8;
 
@@ -719,10 +720,10 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let has_editor = vscode::editors().iter().any(|e| e.has_extension);
 
     let menu = Menu::new(app)?;
-    menu.append(&MenuItem::with_id(app, "show", "Открыть CC Deck", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "show", "Open CC Deck", true, None::<&str>)?)?;
     if !recent.is_empty() {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
-        let head = if has_editor { "Продолжить в VS Code:" } else { "Продолжить в терминале:" };
+        let head = if has_editor { "Continue in VS Code:" } else { "Continue in terminal:" };
         menu.append(&MenuItem::with_id(app, "recent-head", head, false, None::<&str>)?)?;
         for s in &recent {
             let cwd = s.cwd.clone().unwrap_or_default();
@@ -733,7 +734,7 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         }
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?)?;
     Ok(menu)
 }
 
@@ -767,9 +768,9 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-// ------------------------------------------------------------------ запуск
+// ------------------------------------------------------------------ startup
 
-/// `ccdeck --dump [query]` — аккаунты, сессии и т.п. в JSON (для отладки).
+/// `ccdeck --dump [query]` — accounts, sessions, etc. as JSON (for debugging).
 /// `ccdeck --sync-memory`
 pub fn sync_memory_cli() -> i32 {
     memcmd::cli_sync()
@@ -870,12 +871,12 @@ pub fn run() {
             memcmd::memory_set_auto,
         ])
         .setup(|app| {
-            // если обёртка уже подключена — держим её копию актуальной версии
+            // if the wrapper is already set up, keep its copy at the current version
             if vscode::editors().iter().any(|e| e.wrapper.is_some()) {
                 let _ = wrap::ensure_installed();
             }
             memcmd::start_background(app.handle().clone());
-            // у дополнительных аккаунтов досоздаём недостающие общие папки (например, ide) — существующее не трогается
+            // create missing shared folders (e.g. ide) for extra accounts; existing ones are left alone
             {
                 let dirs: Vec<String> = app.state::<AppState>().cfg().accounts.iter().filter_map(|a| a.dir.clone()).collect();
                 std::thread::spawn(move || {
@@ -910,12 +911,12 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // крестик прячет окно в трей, выход — через меню трея
+            // the close button hides the window to the tray; quit from the tray menu
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
             }
         })
         .run(tauri::generate_context!())
-        .expect("ошибка запуска приложения");
+        .expect("failed to start the app");
 }

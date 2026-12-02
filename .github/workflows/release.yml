@@ -1,10 +1,10 @@
-# Сборка релиза по тегу v*: Windows + macOS (Apple Silicon и Intel).
-# tauri-action собирает установщики, подписывает файлы обновлений
-# и выкладывает их в GitHub Release вместе с latest.json для автообновления.
+# Builds a release on a v* tag: Windows + macOS (Apple Silicon and Intel).
+# tauri-action builds the installers, signs the update files
+# and uploads them to a GitHub Release together with latest.json for auto-update.
 #
-# Нужны секреты репозитория:
-#   TAURI_SIGNING_PRIVATE_KEY          — содержимое ~/.tauri/ccdeck.key
-#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD — пароль ключа (пустой, если без пароля)
+# Required repository secrets:
+#   TAURI_SIGNING_PRIVATE_KEY          — contents of ~/.tauri/ccdeck.key
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD — key password (empty if there is none)
 name: release
 
 on:
@@ -53,8 +53,8 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "CC Deck ${{ github.ref_name }}"
           releaseBody: |
-            Windows — `CC.Deck_*_x64-setup.exe`, macOS — `.dmg` (aarch64 для Apple Silicon, x64 для Intel).
-            Уже установленный CC Deck обновится сам.
+            Windows — `CC.Deck_*_x64-setup.exe`, macOS — `.dmg` (aarch64 for Apple Silicon, x64 for Intel).
+            An installed CC Deck updates itself automatically.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

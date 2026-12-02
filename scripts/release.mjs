@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Выпуск новой версии:  npm run release -- [patch|minor|major|1.2.3]
+// Release a new version:  npm run release -- [patch|minor|major|1.2.3]
 //
-// 1. Поднимает версию в package.json, src-tauri/tauri.conf.json, Cargo.toml, Cargo.lock.
-// 2. Коммитит и ставит тег vX.Y.Z.
-// 3. Пушит ветку и тег во все remote (сейчас это GitHub).
-//    GitHub Actions по тегу собирает Windows + macOS и выкладывает релиз с автообновлением.
+// 1. Bumps the version in package.json, src-tauri/tauri.conf.json, Cargo.toml, Cargo.lock.
+// 2. Commits and creates the vX.Y.Z tag.
+// 3. Pushes the branch and the tag to the remote (currently GitHub).
+//    On the tag, GitHub Actions builds Windows + macOS and publishes a release with auto-update.
 
 import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -13,33 +13,33 @@ const sh = (cmd) => execSync(cmd, { stdio: ["ignore", "pipe", "inherit"] }).toSt
 const run = (cmd) => execSync(cmd, { stdio: "inherit" });
 
 /**
- * Выполнить fn от имени владельца репозитория (логин из адреса origin).
- * В gh может быть несколько аккаунтов (например, рабочий активен): переключаемся
- * на владельца только на время push и всегда возвращаем прежний активный аккаунт.
+ * Run fn as the repository owner (the login taken from the origin URL).
+ * gh may have several accounts (e.g. a work one may be active): switch to the owner
+ * only for the push and always switch back to the previously active account.
  */
 export function asOwner(fn) {
   const url = sh("git remote get-url origin");
   const owner = url.match(/github\.com[/:]([^/]+)\//)?.[1];
   const active = sh("gh api user --jq .login");
   if (!owner || owner === active) return fn();
-  console.log(`gh: временно ${active} → ${owner}`);
+  console.log(`gh: temporarily ${active} → ${owner}`);
   run(`gh auth switch --hostname github.com --user ${owner}`);
   try {
     return fn();
   } finally {
     run(`gh auth switch --hostname github.com --user ${active}`);
-    console.log(`gh: снова ${active}`);
+    console.log(`gh: back to ${active}`);
   }
 }
 
-// npm run push — просто отправить коммиты на GitHub от имени владельца
+// npm run push — just push commits to GitHub as the owner
 if (process.argv[2] === "--push-only") {
   asOwner(() => run(`git push origin ${sh("git rev-parse --abbrev-ref HEAD")}`));
   process.exit(0);
 }
 
 if (sh("git status --porcelain")) {
-  console.error("Есть незакоммиченные изменения — сначала закоммитьте их.");
+  console.error("You have uncommitted changes — commit them first.");
   process.exit(1);
 }
 
@@ -53,7 +53,7 @@ const next =
   : /^\d+\.\d+\.\d+$/.test(arg) ? arg
   : null;
 if (!next) {
-  console.error(`Непонятная версия «${arg}». Используйте patch, minor, major или X.Y.Z`);
+  console.error(`Unrecognized version "${arg}". Use patch, minor, major or X.Y.Z`);
   process.exit(1);
 }
 
@@ -89,4 +89,4 @@ asOwner(() => {
   run(`git push origin ${branch}`);
   run(`git push origin ${tag}`);
 });
-console.log(`\nГотово: ${tag}. Сборка идёт в GitHub Actions — через ~15 минут релиз появится, а установленные копии предложат обновиться.`);
+console.log(`\nDone: ${tag}. GitHub Actions is building it — the release will appear in ~15 minutes, and installed copies will offer to update.`);

@@ -1,9 +1,9 @@
-//! Режим обёртки для расширения Claude Code в VS Code.
+//! Wrapper mode for the Claude Code extension in VS Code.
 //!
-//! Расширение с настройкой `claudeCode.claudeProcessWrapper` запускает
-//! `<обёртка> <путь-к-claude> <аргументы…>` в папке проекта. Обёртка выбирает
-//! аккаунт по привязке проекта в CC Deck, выставляет CLAUDE_CONFIG_DIR и
-//! запускает настоящий claude, прозрачно передавая ввод/вывод и код выхода.
+//! With `claudeCode.claudeProcessWrapper` set, the extension runs
+//! `<wrapper> <path-to-claude> <args…>` in the project folder. The wrapper picks
+//! the account from the project's binding in CC Deck, sets CLAUDE_CONFIG_DIR and
+//! runs the real claude, passing through I/O and the exit code.
 
 use crate::accounts::Config;
 use std::fs::{self, OpenOptions};
@@ -24,7 +24,7 @@ pub fn log_path() -> PathBuf {
     app_dir().join("wrap-log.jsonl")
 }
 
-/// Запущены ли мы как обёртка (по имени файла).
+/// Whether we're running as the wrapper (by file name).
 pub fn is_wrapper_invocation() -> bool {
     let by_arg0 = std::env::args_os()
         .next()
@@ -42,7 +42,7 @@ pub fn is_wrapper_invocation() -> bool {
     by_arg0 || by_exe
 }
 
-/// id чата из аргументов: `--resume=<id>`, `--resume <id>`, `--session-id=<id>`.
+/// Chat id from the arguments: `--resume=<id>`, `--resume <id>`, `--session-id=<id>`.
 pub fn session_from_args(args: &[String]) -> Option<String> {
     let is_id = |s: &str| s.len() == 36 && s.chars().filter(|c| *c == '-').count() == 4;
     for (i, a) in args.iter().enumerate() {
@@ -71,7 +71,7 @@ fn log(cwd: &str, account: &str, account_id: &str, source: &str, session: Option
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    // только имена флагов, без значений (в них может быть текст)
+    // flag names only, no values (they may contain text)
     let shown: Vec<String> = args
         .iter()
         .filter(|a| a.starts_with("--"))
@@ -93,7 +93,7 @@ pub fn main() -> ! {
 
 pub fn main_from(mut args: Vec<String>) -> ! {
     if args.is_empty() {
-        eprintln!("ccdeck-wrap: ожидается путь к claude первым аргументом");
+        eprintln!("ccdeck-wrap: expected the path to claude as the first argument");
         std::process::exit(2);
     }
     let claude = args.remove(0);
@@ -124,16 +124,16 @@ pub fn main_from(mut args: Vec<String>) -> ! {
 #[cfg(unix)]
 fn run(mut cmd: Command) -> ! {
     use std::os::unix::process::CommandExt;
-    // exec заменяет процесс обёртки — сигналы и ввод/вывод идут напрямую в claude
+    // exec replaces the wrapper process, so signals and I/O go straight to claude
     let err = cmd.exec();
-    eprintln!("ccdeck-wrap: не удалось запустить claude: {err}");
+    eprintln!("ccdeck-wrap: couldn't start claude: {err}");
     std::process::exit(127);
 }
 
 #[cfg(windows)]
 fn run(mut cmd: Command) -> ! {
-    // Кладём себя в Job Object с KILL_ON_JOB_CLOSE: дочерние процессы наследуют job,
-    // и если расширение завершит обёртку, claude и его подпроцессы завершатся вместе с ней.
+    // Put ourselves in a Job Object with KILL_ON_JOB_CLOSE: child processes inherit the job,
+    // so if the extension kills the wrapper, claude and its subprocesses exit with it.
     unsafe {
         use windows_sys::Win32::System::JobObjects::*;
         use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -150,25 +150,25 @@ fn run(mut cmd: Command) -> ! {
             if ok != 0 {
                 AssignProcessToJobObject(job, GetCurrentProcess());
             }
-            // дескриптор job намеренно не закрываем: он закроется при выходе процесса
+            // the job handle is intentionally left open: it closes when the process exits
         }
     }
-    // У обёртки нет своей консоли (GUI-приложение), поэтому без этого флага
-    // Windows открыл бы для claude видимое окно консоли. Ввод/вывод всё равно
-    // передаются через унаследованные дескрипторы.
+    // The wrapper has no console of its own (GUI app), so without this flag
+    // Windows would open a visible console window for claude. I/O still goes
+    // through the inherited handles.
     use std::os::windows::process::CommandExt;
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     match cmd.status() {
         Ok(st) => std::process::exit(st.code().unwrap_or(1)),
         Err(e) => {
-            eprintln!("ccdeck-wrap: не удалось запустить claude: {e}");
+            eprintln!("ccdeck-wrap: couldn't start claude: {e}");
             std::process::exit(127)
         }
     }
 }
 
-/// Кладёт копию (Windows) или ссылку (macOS/Linux) на исполняемый файл приложения
-/// под именем ccdeck-wrap — путь к ней прописывается в VS Code.
+/// Places a copy (Windows) or a symlink (macOS/Linux) of the app executable
+/// named ccdeck-wrap; its path is set in VS Code.
 pub fn ensure_installed() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = app_dir().join("bin");
@@ -181,7 +181,7 @@ pub fn ensure_installed() -> Result<PathBuf, String> {
             _ => false,
         };
         if !same {
-            // если файл занят запущенной обёрткой — пишем рядом и подменяем
+            // if the file is locked by a running wrapper, write alongside and swap
             let tmp = dir.join(format!("{WRAP_NAME}.new"));
             fs::copy(&exe, &tmp).map_err(|e| e.to_string())?;
             if fs::rename(&tmp, &dst).is_err() {
@@ -190,7 +190,7 @@ pub fn ensure_installed() -> Result<PathBuf, String> {
                 fs::rename(&tmp, &dst).map_err(|e| e.to_string())?;
             }
         }
-        // подчищаем старые копии
+        // clean up old copies
         if let Ok(rd) = fs::read_dir(&dir) {
             for e in rd.flatten() {
                 if e.file_name().to_string_lossy().contains(".old-") {
@@ -243,7 +243,7 @@ mod tests {
     }
 }
 
-/// Последние запуски через обёртку (новые первыми).
+/// Recent launches through the wrapper (newest first).
 pub fn recent(limit: usize) -> Vec<LogEntry> {
     let Ok(text) = fs::read_to_string(log_path()) else { return vec![] };
     text.lines()

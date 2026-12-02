@@ -1,10 +1,10 @@
-//! Интеграция с VS Code (и Cursor / Insiders).
+//! VS Code integration (and Cursor / Insiders).
 //!
-//! - Подключение: в пользовательский settings.json пишется
-//!   `claudeCode.claudeProcessWrapper` = путь к обёртке CC Deck. Обёртка выбирает
-//!   аккаунт по папке проекта. settings.json — это JSONC (с комментариями),
-//!   поэтому правим только один ключ прямо в тексте.
-//! - Открытие чата: окно с папкой проекта + ссылка
+//! - Setup: the user settings.json gets
+//!   `claudeCode.claudeProcessWrapper` = path to the CC Deck wrapper. The wrapper picks
+//!   the account by project folder. settings.json is JSONC (with comments),
+//!   so only that one key is edited, directly in the text.
+//! - Opening a chat: a window with the project folder + the link
 //!   `vscode://anthropic.claude-code/open?session=<id>`.
 
 use serde::Serialize;
@@ -22,11 +22,11 @@ pub struct Editor {
     pub name: String,
     pub settings: String,
     pub has_extension: bool,
-    /// текущее значение claudeProcessWrapper
+    /// current claudeProcessWrapper value
     pub wrapper: Option<String>,
-    /// CLAUDE_CONFIG_DIR, заданный вручную в claudeCode.environmentVariables
+    /// CLAUDE_CONFIG_DIR set manually in claudeCode.environmentVariables
     pub env_config_dir: Option<String>,
-    /// схема ссылок: vscode / vscode-insiders / cursor
+    /// link scheme: vscode / vscode-insiders / cursor
     pub scheme: String,
 }
 
@@ -111,13 +111,13 @@ fn env_dir(v: &Value) -> Option<String> {
         .map(String::from)
 }
 
-// ------------------------------------------------------------------ правка settings.json
+// ------------------------------------------------------------------ editing settings.json
 
-/// Установить (Some) или удалить (None) ключ верхнего уровня, не трогая остальной текст.
+/// Sets (Some) or removes (None) a top-level key without touching the rest of the text.
 pub fn set_key(text: &str, key: &str, value: Option<&Value>) -> Result<String, String> {
-    let parsed = parse(text).ok_or("Не удалось разобрать settings.json")?;
+    let parsed = parse(text).ok_or("Couldn't parse settings.json")?;
     if !parsed.is_object() {
-        return Err("settings.json должен быть объектом".into());
+        return Err("settings.json must be an object".into());
     }
     let found = find_member(text, key);
     match (value, found) {
@@ -126,7 +126,7 @@ pub fn set_key(text: &str, key: &str, value: Option<&Value>) -> Result<String, S
             if text.trim().is_empty() {
                 return Ok(format!("{{\n  \"{key}\": {}\n}}\n", render(v)));
             }
-            let open = first_brace(text).ok_or("В settings.json не найден объект")?;
+            let open = first_brace(text).ok_or("No object found in settings.json")?;
             let comma = if parsed.as_object().map(|o| o.is_empty()).unwrap_or(true) { "" } else { "," };
             Ok(format!(
                 "{}\n  \"{key}\": {}{comma}{}",
@@ -137,7 +137,7 @@ pub fn set_key(text: &str, key: &str, value: Option<&Value>) -> Result<String, S
         }
         (None, None) => Ok(text.to_string()),
         (None, Some((ks, _, ve))) => {
-            // убираем член вместе с запятой: после него, а если её нет — перед ним
+            // remove the member together with a comma: the one after it, or if there isn't one, the one before it
             let b = text.as_bytes();
             let mut end = ve;
             while end < b.len() && (b[end] == b' ' || b[end] == b'\t') {
@@ -146,7 +146,7 @@ pub fn set_key(text: &str, key: &str, value: Option<&Value>) -> Result<String, S
             if end < b.len() && b[end] == b',' {
                 end += 1;
                 let mut start = ks;
-                // забираем отступ и перевод строки перед ключом
+                // also take the indentation and line break before the key
                 while start > 0 && (b[start - 1] == b' ' || b[start - 1] == b'\t') {
                     start -= 1;
                 }
@@ -183,9 +183,9 @@ fn render(v: &Value) -> String {
     }
 }
 
-/// Убрать CLAUDE_CONFIG_DIR из claudeCode.environmentVariables (остальные переменные остаются).
+/// Removes CLAUDE_CONFIG_DIR from claudeCode.environmentVariables (other variables stay).
 fn drop_env_dir(text: &str) -> Result<String, String> {
-    let parsed = parse(text).ok_or("Не удалось разобрать settings.json")?;
+    let parsed = parse(text).ok_or("Couldn't parse settings.json")?;
     let Some(arr) = parsed.get(ENV_KEY).and_then(|v| v.as_array()) else {
         return Ok(text.into());
     };
@@ -205,9 +205,9 @@ fn drop_env_dir(text: &str) -> Result<String, String> {
 }
 
 fn save_checked(path: &Path, new: &str, check: impl Fn(&Value) -> bool) -> Result<(), String> {
-    let v = parse(new).ok_or("Проверка после правки не прошла, settings.json не изменён")?;
+    let v = parse(new).ok_or("Check after editing failed; settings.json was not changed")?;
     if !check(&v) {
-        return Err("Проверка после правки не прошла, settings.json не изменён".into());
+        return Err("Check after editing failed; settings.json was not changed".into());
     }
     if path.exists() {
         let bak = path.with_extension("json.ccdeck-bak");
@@ -220,7 +220,7 @@ fn save_checked(path: &Path, new: &str, check: impl Fn(&Value) -> bool) -> Resul
     fs::write(path, new).map_err(|e| e.to_string())
 }
 
-/// Подключить: прописать обёртку и убрать ручной CLAUDE_CONFIG_DIR (иначе он бы мешал).
+/// Connects: sets the wrapper and removes a manually set CLAUDE_CONFIG_DIR (it would get in the way otherwise).
 pub fn connect(settings: &Path, wrapper: &Path) -> Result<(), String> {
     let text = fs::read_to_string(settings).unwrap_or_default();
     let w = wrapper.to_string_lossy().to_string();
@@ -237,9 +237,9 @@ pub fn disconnect(settings: &Path) -> Result<(), String> {
     save_checked(settings, &new, |v| v.get(WRAPPER_KEY).is_none())
 }
 
-// ------------------------------------------------------------------ запуск VS Code
+// ------------------------------------------------------------------ launching VS Code
 
-/// Исполняемый файл редактора.
+/// The editor's executable.
 pub fn exe(name: &str) -> Option<PathBuf> {
     let mut c: Vec<PathBuf> = vec![];
     #[cfg(windows)]
@@ -287,7 +287,7 @@ pub fn exe(name: &str) -> Option<PathBuf> {
 fn spawn(exe: &Path, args: &[&std::ffi::OsStr]) -> Result<(), String> {
     let mut cmd = Command::new(exe);
     cmd.args(args);
-    // окружение хост-сессии Claude не должно попасть в редактор
+    // the host Claude session's environment must not leak into the editor
     for v in crate::launch::HOST_VARS {
         cmd.env_remove(v);
     }
@@ -298,18 +298,18 @@ fn spawn(exe: &Path, args: &[&std::ffi::OsStr]) -> Result<(), String> {
         cmd.creation_flags(0x0800_0000);
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    cmd.spawn().map(|_| ()).map_err(|e| format!("Не удалось запустить редактор: {e}"))
+    cmd.spawn().map(|_| ()).map_err(|e| format!("Couldn't launch the editor: {e}"))
 }
 
-/// Открыть папку (или переключиться на уже открытое окно с ней).
+/// Opens a folder (or switches to a window that already has it open).
 pub fn open_folder(editor: &str, folder: &Path) -> Result<(), String> {
-    let exe = exe(editor).ok_or_else(|| format!("{editor} не найден"))?;
+    let exe = exe(editor).ok_or_else(|| format!("{editor} not found"))?;
     spawn(&exe, &[folder.as_os_str()])
 }
 
-/// Открыть чат в расширении: session — id сессии, None — новый чат.
+/// Opens a chat in the extension: session — session id, None — a new chat.
 pub fn open_chat_url(editor: &Editor, session: Option<&str>, prompt: Option<&str>) -> Result<(), String> {
-    let exe = exe(&editor.name).ok_or_else(|| format!("{} не найден", editor.name))?;
+    let exe = exe(&editor.name).ok_or_else(|| format!("{} not found", editor.name))?;
     let mut q = vec![];
     if let Some(s) = session {
         q.push(format!("session={s}"));
@@ -335,8 +335,8 @@ fn urlenc(s: &str) -> String {
         .collect()
 }
 
-/// Есть ли окно редактора, в заголовке которого есть имя папки (Windows).
-/// На других ОС — None (неизвестно).
+/// Whether there's an editor window whose title contains the folder name (Windows).
+/// On other OSes — None (unknown).
 pub fn window_open(folder_name: &str) -> Option<bool> {
     #[cfg(windows)]
     {
@@ -384,10 +384,10 @@ mod win {
 
 enum Tok {
     Char(usize, u8),
-    Str(usize, usize), // [start, end) включая кавычки
+    Str(usize, usize), // [start, end) including the quotes
 }
 
-/// Идём по тексту, пропуская комментарии; строки отдаём целиком.
+/// Walks the text, skipping comments; strings are yielded whole.
 fn scan(text: &str, mut f: impl FnMut(Tok) -> bool) {
     let b = text.as_bytes();
     let mut i = 0;
@@ -429,7 +429,7 @@ fn scan(text: &str, mut f: impl FnMut(Tok) -> bool) {
     }
 }
 
-/// Убирает комментарии и висячие запятые, чтобы текст разобрал serde_json.
+/// Strips comments and trailing commas so serde_json can parse the text.
 pub fn strip_jsonc(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut pending_comma: Option<usize> = None;
@@ -473,11 +473,11 @@ fn first_brace(text: &str) -> Option<usize> {
     pos
 }
 
-/// Член верхнего уровня: (начало ключа, начало значения, конец значения).
+/// A top-level member: (key start, value start, value end).
 fn find_member(text: &str, key: &str) -> Option<(usize, usize, usize)> {
     let quoted = format!("\"{key}\"");
     let mut depth = 0i32;
-    let mut state = 0u8; // 0 ищем ключ, 1 ждём ':', 2 ждём значение, 3 внутри значения
+    let mut state = 0u8; // 0 looking for a key, 1 expecting ':', 2 expecting a value, 3 inside a value
     let (mut kstart, mut vstart) = (0usize, 0usize);
     let mut vdepth = 0i32;
     let mut result = None;
@@ -602,7 +602,7 @@ mod tests {
 
     #[test]
     fn real_user_settings_roundtrip() {
-        // реальный settings.json, правка только в памяти
+        // a real settings.json, edited in memory only
         for e in editors() {
             let text = fs::read_to_string(&e.settings).unwrap_or_default();
             let a = set_key(&text, WRAPPER_KEY, Some(&json!(r"C:\tmp\w.exe"))).unwrap();

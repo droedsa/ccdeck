@@ -1,98 +1,102 @@
 # CC Deck
 
-Переключение между аккаунтами Claude Code (например, личным и рабочим) и управление сессиями.
-Работает на Windows и macOS, сделано на Tauri 2 (Rust + HTML/JS).
+A desktop app for working with several Claude Code accounts (say, personal and work) and managing your chats.
+Every chat and project opens in VS Code, Zed, JetBrains IDEs or a terminal under the right account, usage limits
+are always in view, and Claude Code's per-project memory can be synced between computers through a private git repository.
 
-## Как это устроено
+Runs on Windows and macOS. Built with Tauri 2 (Rust + HTML/JS).
 
-- **Основной аккаунт** — обычный `~/.claude`, переменная `CLAUDE_CONFIG_DIR` не задаётся.
-- **Второй аккаунт** — своя папка конфига (по умолчанию `~/.claude-work`), в ней хранится только **вход**.
-  Папки `projects` (история сессий и память), `file-history`, `todos`, `plans`, `skills`, `agents`,
-  `commands`, `plugins`, `output-styles` и файлы `settings.json`, `CLAUDE.md`, `keybindings.json` —
-  это ссылки на основной `~/.claude` (на Windows junction, на macOS symlink).
-  Из `~/.claude.json` во второй аккаунт копируются доверенные папки и MCP-серверы, но не логин.
-- Поэтому любой чат виден под обоими аккаунтами и продолжается с того же места под любым из них.
+## How it works
 
-## Как пользоваться
+- **Default account** — the regular `~/.claude`; `CLAUDE_CONFIG_DIR` is not set.
+- **Additional accounts** — each has its own config folder (`~/.claude-work` by default) that stores only the **sign-in**.
+  The `projects` (chat history and memory), `file-history`, `todos`, `plans`, `skills`, `agents`,
+  `commands`, `plugins` and `output-styles` folders, as well as `settings.json`, `CLAUDE.md` and `keybindings.json`,
+  are links to the default `~/.claude` (junctions on Windows, symlinks on macOS).
+  Trusted folders and MCP servers are copied from `~/.claude.json` into the additional account, but the login is not.
+- As a result, every chat is visible under every account and can be continued under any of them, right where you left off.
 
-1. **Чаты общие для всех аккаунтов.** Любой чат можно продолжить под любым аккаунтом с того же места.
-2. **Справа у каждого чата — метка аккаунта** (`● Рабочий ▾`), под которым он откроется. Клик по ней —
-   сменить аккаунт **для этого чата** или **для всего проекта**. Жирная рамка — аккаунт выбран именно для чата.
-3. **«Открыть»** — открывает VS Code с проектом и сразу этот чат во вкладке Claude
-   (`vscode://anthropic.claude-code/open?session=<id>`). В меню ⋯ — «Открыть в терминале».
-4. **Новый чат** — кнопка «+ Новый чат» вверху (клавиша `N`) или «+ Чат» на карточке аккаунта. В окне выбирается
-   аккаунт и место: **без проекта** (терминал в домашней папке), **в проекте** (существующая папка) или
-   **новый проект** (CC Deck создаст папку и запомнит для неё аккаунт). Открыть — в VS Code или в терминале.
-   Если чат в существующем проекте открывается в VS Code под другим аккаунтом, проект запоминает этот аккаунт
-   (VS Code выбирает аккаунт по проекту); в терминал аккаунт передаётся напрямую, привязка не меняется.
-5. **Лимит.** Если у аккаунта чата ≥ 95% лимита, при открытии CC Deck предложит открыть под другим аккаунтом.
-   Если чат уже открыт под другим аккаунтом — предупредит: закройте вкладку и откройте снова.
+## Usage
 
-Порядок выбора аккаунта: выбранный для чата → выбранный для проекта (действует и на вложенные папки) → основной.
-Основной аккаунт задаётся в настройках аккаунта (✎). Кнопка «?» вверху показывает короткую справку.
+1. **Chats are shared across accounts.** You can continue any chat under any account, right where you left off.
+2. **Each chat has an account label on the right** (`● Work ▾`) showing the account it will open under. Click it to
+   change the account **for this chat** or **for the whole project**. A bold border means the account was chosen for this chat specifically.
+3. **Open** — opens VS Code with the project and that chat in a Claude tab
+   (`vscode://anthropic.claude-code/open?session=<id>`). The ⋯ menu has "Open in terminal".
+4. **New chat** — the "+ New chat" button at the top (`N` key) or "+ Chat" on an account card. The dialog lets you pick
+   the account and the location: **no project** (a terminal in your home folder), **in a project** (an existing folder) or a
+   **new project** (CC Deck creates the folder and remembers its account). Open it in VS Code or in a terminal.
+   If a chat in an existing project is opened in VS Code under a different account, the project remembers that account
+   (VS Code picks the account per project); in a terminal the account is passed directly and the project's account stays the same.
+5. **Usage limits.** If the chat's account has used ≥ 95% of its limit, CC Deck offers to open the chat under another account.
+   If the chat is already open under a different account, it warns you: close the tab and open it again.
 
-Один раз нужно нажать **«Настроить VS Code»** (баннер над списком) — без этого VS Code не знает о выборе аккаунта.
+Account resolution order: chosen for the chat → chosen for the project (also applies to subfolders) → default.
+The default account is set in the account settings (✎). The "?" button at the top opens the in-app guide.
 
-### Как это работает в VS Code
+You need to click **"Set up VS Code"** (the banner above the list) once — without it, VS Code doesn't know which account you picked.
 
-Кнопка «Настроить VS Code» прописывает в пользовательский `settings.json`
-`"claudeCode.claudeProcessWrapper": "<…>/ccdeck/bin/ccdeck-wrap(.exe)"` (меняется только этот ключ, комментарии
-не трогаются, перед первой правкой создаётся `settings.json.ccdeck-bak`).
+### How it works in VS Code
 
-Расширение запускает `ccdeck-wrap <claude> <аргументы>` в папке проекта; обёртка берёт id чата из `--resume=<id>`,
-смотрит выбор для чата / проекта в `config.json` CC Deck, выставляет `CLAUDE_CONFIG_DIR` и запускает настоящий claude (ввод/вывод и код выхода
-передаются как есть; на Windows дочерние процессы завершаются вместе с обёрткой через Job Object, на macOS — `exec`).
-Поэтому разные окна одного VS Code работают под разными аккаунтами одновременно, без перезагрузок.
+"Set up VS Code" adds this to your user `settings.json`:
+`"claudeCode.claudeProcessWrapper": "<…>/ccdeck/bin/ccdeck-wrap(.exe)"`. Only this key is changed, comments are
+left intact, and a `settings.json.ccdeck-bak` backup is created before the first edit.
 
-- `ccdeck-wrap` — это копия (Windows) или ссылка (macOS) на сам CC Deck; запускается по имени файла.
-- Запуски пишутся в `wrap-log.jsonl` (папка, аккаунт, почему он выбран, имена флагов — без значений и текста запросов).
-- Ограничение: проверку входа расширение делает из домашней папки, поэтому в его шапке может отображаться аккаунт
-  по умолчанию. Реальный аккаунт чата показывает `/status`.
-- Уже открытые вкладки чатов продолжают работать под тем аккаунтом, с которым запустились.
-- Cursor и VS Code Insiders подключаются так же (и ссылки открываются в них по своим схемам).
+The extension runs `ccdeck-wrap <claude> <args>` in the project folder. The wrapper takes the chat id from `--resume=<id>`,
+looks up the chat/project choice in CC Deck's `config.json`, sets `CLAUDE_CONFIG_DIR` and launches the real `claude`
+(stdin/stdout and the exit code are passed through unchanged; on Windows child processes are terminated together with the
+wrapper via a Job Object, on macOS it uses `exec`).
+This lets different windows of the same VS Code run under different accounts at the same time, with no reloads.
 
-### Клавиши
+- `ccdeck-wrap` is a copy (Windows) or a symlink (macOS) of CC Deck itself; it switches behavior based on its file name.
+- Launches are logged to `wrap-log.jsonl` (folder, account, why it was chosen, flag names — no values and no prompt text).
+- Limitation: the extension checks the sign-in from your home folder, so its header may show the default account.
+  `/status` shows the chat's real account.
+- Chat tabs that are already open keep running under the account they started with.
+- Cursor and VS Code Insiders are supported the same way (links open in them via their own URL schemes).
 
-`/` — поиск, `N` — новый чат, `↑ ↓` или `j k` — выбор чата, `Enter` или двойной клик — открыть, `Shift+Enter` — в терминале,
-`Ctrl+Enter` в поиске — искать в переписке, `Esc` — сброс поиска / проекта, `F5` — обновить.
+### Keyboard shortcuts
 
-### Трей
+`/` — search, `N` — new chat, `↑ ↓` or `j k` — select a chat, `Enter` or double-click — open, `Shift+Enter` — open in a terminal,
+`Ctrl+Enter` in search — search message text, `Esc` — clear search / close project, `F5` — refresh.
 
-Меню иконки в трее: последние 8 чатов (с проектом и аккаунтом) — клик открывает чат в VS Code.
+### Tray
 
-Настройки приложения: `%APPDATA%\ccdeck\config.json` (Windows), `~/Library/Application Support/ccdeck/config.json` (macOS).
+The tray icon menu lists the 8 most recent chats (with project and account) — click one to open it in VS Code.
 
-## Синхронизация памяти между компьютерами
+App settings: `%APPDATA%\ccdeck\config.json` (Windows), `~/Library/Application Support/ccdeck/config.json` (macOS).
 
-Память Claude Code лежит в папке каждого проекта (`~/.claude/projects/<проект>/memory/`). CC Deck держит её копию
-в **одном приватном git-репозитории** и синхронизирует сам — при изменениях и раз в 5 минут
-(или `ccdeck --sync-memory`, например из хуков Claude Code).
+## Syncing memory between computers
 
-- Подключение — карточка «Память проектов» → «Подключить синхронизацию». Мастер проверит git, предложит GitHub,
-  GitLab или другой сервис, создаст приватный репозиторий (через установленные `gh`/`glab`) или откроет страницу
-  создания, проверит доступ и что репозиторий **приватный** — в публичный память не отправляется.
-- Раскладка: `projects/<ключ>/…` и `machines.json`. Ключ не зависит от пути: из git-адреса проекта
-  (`gitlab.com-droedsa-hub`), без git — из имени папки. Поэтому `D:\projects\hub` и `~/code/hub` — один проект.
-- Слияние пофайловое по сохранённой базе: изменения одной стороны переносятся, `MEMORY.md` объединяется построчно,
-  запись, изменённая на двух компьютерах, — конфликт с выбором (эта / та / обе). Удалённые на другом компьютере
-  записи перед удалением копируются в корзину CC Deck. Force-push не используется.
-- Синхронизируются только папки `memory/` — без токенов входа и истории чатов. Временные папки приложения Claude
-  по умолчанию выключены. Проекты включаются и выключаются галочками в окне «Память проектов».
+Claude Code keeps memory in each project's folder (`~/.claude/projects/<project>/memory/`). CC Deck keeps a copy
+in **a single private git repository** and syncs it for you — on changes and every 5 minutes
+(or via `ccdeck --sync-memory`, e.g. from Claude Code hooks).
 
-## Установка и обновления
+- To connect, click "Memory" → "Connect" in the sidebar. The wizard checks for git, offers GitHub,
+  GitLab or another service, creates a private repository (via the installed `gh`/`glab`) or opens the repository
+  creation page, then verifies access and that the repository is **private** — memory is never uploaded to a public one.
+- Layout: `projects/<key>/…` and `machines.json`. The key doesn't depend on the local path: it comes from the project's git URL
+  (`gitlab.com-droedsa-hub`), or from the folder name if there's no git. So `D:\projects\hub` and `~/code/hub` are the same project.
+- Merging is per file against a saved base: one-sided changes are carried over, `MEMORY.md` is merged line by line,
+  and an entry changed on two computers becomes a conflict you resolve (this one / the other one / both). Entries deleted on
+  the other computer are copied to the CC Deck trash before being removed. Force-push is never used.
+- Only `memory/` folders are synced — no sign-in tokens and no chat history. The Claude app's temporary folders
+  are off by default. Projects are turned on and off with checkboxes in the "Project memory" window.
 
-Установщики — в [релизах на GitHub](https://github.com/droedsa/ccdeck/releases/latest):
-Windows `CC.Deck_*_x64-setup.exe`, macOS `.dmg` (aarch64 — Apple Silicon, x64 — Intel).
+## Installation and updates
 
-Приложение само проверяет обновления (при запуске и раз в 6 часов; вручную — клик по номеру версии
-рядом с названием). Обновления подписаны ключом проекта, неподписанное приложение не установит.
+Installers are on the [GitHub releases page](https://github.com/droedsa/ccdeck/releases/latest):
+Windows `CC.Deck_*_x64-setup.exe`, macOS `.dmg` (aarch64 for Apple Silicon, x64 for Intel).
 
-## Репозиторий
+The app checks for updates on its own (at startup and every 6 hours; to check manually, click the version number
+next to the app name). Updates are signed with the project key, and the app won't install an unsigned one.
 
-[github.com/droedsa/ccdeck](https://github.com/droedsa/ccdeck) — код, сборка (GitHub Actions: Windows + macOS)
-и релизы, из которых приложение обновляется.
+## Repository
 
-## Выпуск версии
+[github.com/droedsa/ccdeck](https://github.com/droedsa/ccdeck) — source code, builds (GitHub Actions: Windows + macOS)
+and the releases the app updates from.
+
+## Releasing a version
 
 ```bash
 npm run release            # 0.1.0 → 0.1.1
@@ -100,32 +104,32 @@ npm run release -- minor   # → 0.2.0
 npm run release -- 1.0.0
 ```
 
-Скрипт поднимает версию во всех файлах, коммитит, ставит тег `vX.Y.Z` и пушит на GitHub.
-GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) по тегу собирает
-Windows и macOS, подписывает обновления и публикует релиз с `latest.json` — через ~15 минут
-установленные копии предложат обновиться.
+The script bumps the version in every file, commits, creates a `vX.Y.Z` tag and pushes to GitHub.
+On the tag, GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) builds
+Windows and macOS, signs the updates and publishes a release with `latest.json` — about 15 minutes later,
+installed copies offer to update.
 
-**Ключ подписи обновлений** лежит в `~/.tauri/ccdeck.key` (в репозиторий не попадает) и добавлен в секрет
-GitHub `TAURI_SIGNING_PRIVATE_KEY`. Сохраните его копию: без него нельзя выпустить обновление, которое
-примут уже установленные копии. Публичная часть — в `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
+**The update signing key** lives in `~/.tauri/ccdeck.key` (never committed) and is stored in the
+`TAURI_SIGNING_PRIVATE_KEY` GitHub secret. Keep a backup: without it you can't ship an update that
+existing installations will accept. The public key is in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
 
-## Сборка
+## Building
 
-Нужны Rust (stable) и Node.js 18+.
+Requires Rust (stable) and Node.js 18+.
 
 ```bash
 npm install
-npm run dev      # запуск в режиме разработки
-npm run build    # локальная сборка установщика (нужен TAURI_SIGNING_PRIVATE_KEY=~/.tauri/ccdeck.key)
+npm run dev      # run in development mode
+npm run build    # build the installer locally (requires TAURI_SIGNING_PRIVATE_KEY=~/.tauri/ccdeck.key)
 ```
 
 ### Windows
 
-Нужны Visual Studio Build Tools (C++) и WebView2 (в Windows 10/11 уже есть).
-Установщик: `src-tauri/target/release/bundle/nsis/*.exe`.
+Requires Visual Studio Build Tools (C++) and WebView2 (already included in Windows 10/11).
+Installer: `src-tauri/target/release/bundle/nsis/*.exe`.
 
-Если проект лежит в папке с очень длинным путём, линкер падает с `LNK1104`. Тогда соберите
-с коротким target-путём:
+If the project lives in a folder with a very long path, the linker fails with `LNK1104`. In that case, build
+with a short target path:
 
 ```powershell
 $env:CARGO_TARGET_DIR = "C:\t\ccdeck"; npm run build
@@ -134,27 +138,27 @@ $env:CARGO_TARGET_DIR = "C:\t\ccdeck"; npm run build
 ### macOS
 
 ```bash
-xcode-select --install                     # инструменты командной строки, если ещё нет
-curl https://sh.rustup.rs -sSf | sh        # Rust, если ещё нет
+xcode-select --install                     # command line tools, if not installed yet
+curl https://sh.rustup.rs -sSf | sh        # Rust, if not installed yet
 npm install && npm run build
 ```
 
-Результат — `src-tauri/target/release/bundle/dmg/*.dmg` и `.app`.
-Приложение без подписи Apple, поэтому при первом запуске: правый клик по приложению → «Открыть»,
-или `xattr -dr com.apple.quarantine "/Applications/CC Deck.app"`.
+Output: `src-tauri/target/release/bundle/dmg/*.dmg` and `.app`.
+The app isn't signed by Apple, so on first launch right-click the app → "Open",
+or run `xattr -dr com.apple.quarantine "/Applications/CC Deck.app"`.
 
-**Что проверить на Mac:** на macOS Claude Code хранит токены в Keychain. После добавления второго
-аккаунта и входа в него убедитесь, что основной аккаунт не разлогинился (`claude auth status` в
-обычном терминале). Если разлогинился, значит текущая версия CLI хранит логины разных
-`CLAUDE_CONFIG_DIR` в одной записи Keychain, и для macOS нужно будет доделать подмену записи.
+**What to check on a Mac:** on macOS, Claude Code stores tokens in the Keychain. After adding a second
+account and signing in to it, make sure the default account is still signed in (`claude auth status` in a
+regular terminal). If it got signed out, the current CLI version stores logins for different
+`CLAUDE_CONFIG_DIR`s in a single Keychain entry, and macOS will need Keychain entry swapping.
 
-## Отладка
+## Debugging
 
 ```bash
 cd src-tauri
-cargo run -- --dump            # аккаунты, сессии и запущенные сессии в JSON
-cargo run -- --dump "текст"    # то же + полнотекстовый поиск
-cargo test                     # тесты ссылок, settings.json и скрипта запуска
+cargo run -- --dump            # accounts, chats and running chats as JSON
+cargo run -- --dump "text"     # same, plus full-text search
+cargo test                     # tests for links, settings.json and the launch script
 ```
 
-(В release-сборке на Windows у приложения нет консоли, поэтому `--dump` там ничего не выведет.)
+(Release builds on Windows have no console, so `--dump` prints nothing there.)

@@ -1,7 +1,7 @@
 [package]
 name = "ccdeck"
 version = "0.1.10"
-description = "Переключение аккаунтов Claude Code и управление сессиями"
+description = "Switch Claude Code accounts and manage sessions"
 edition = "2021"
 
 [lib]

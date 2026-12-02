@@ -1,14 +1,14 @@
-//! Запуск `claude` в системном терминале под нужным аккаунтом.
-//! Команда пишется во временный скрипт — так не нужно экранировать пути
-//! с пробелами и кириллицей в аргументах терминала.
+//! Runs `claude` in the system terminal under the chosen account.
+//! The command goes into a temporary script, so paths with spaces and
+//! non-ASCII characters don't need escaping in terminal arguments.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Переменные, которые подставляет хост-сессия Claude (desktop/IDE).
-/// Если приложение запущено из такой среды, их нельзя передавать дальше.
+/// Variables set by a host Claude session (desktop/IDE).
+/// If the app was started from such an environment, they must not be passed on.
 pub const HOST_VARS: &[&str] = &[
     "CLAUDECODE",
     "CLAUDE_CODE_ENTRYPOINT",
@@ -30,20 +30,20 @@ pub const HOST_VARS: &[&str] = &[
 
 pub struct Launch<'a> {
     pub cwd: &'a Path,
-    /// None — стандартный ~/.claude (переменная CLAUDE_CONFIG_DIR снимается)
+    /// None means the standard ~/.claude (CLAUDE_CONFIG_DIR is unset)
     pub config_dir: Option<&'a Path>,
     pub args: Vec<String>,
     pub title: String,
-    /// полный путь к claude
+    /// full path to claude
     pub exe: PathBuf,
-    /// вместо запуска claude выполнить эту строку (например, установку Claude Code)
+    /// run this line instead of claude (e.g. installing Claude Code)
     pub raw: Option<String>,
 }
 
 fn script_path(ext: &str) -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join("ccdeck");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // подчищаем старые скрипты
+    // clean up old scripts
     if let Ok(rd) = fs::read_dir(&dir) {
         let now = SystemTime::now();
         for e in rd.flatten() {
@@ -65,7 +65,7 @@ fn script_path(ext: &str) -> Result<PathBuf, String> {
 
 pub fn open(l: Launch) -> Result<(), String> {
     if !l.cwd.is_dir() {
-        return Err(format!("Папка проекта не найдена: {}", l.cwd.display()));
+        return Err(format!("Project folder not found: {}", l.cwd.display()));
     }
     #[cfg(windows)]
     return open_windows(l);
@@ -115,7 +115,7 @@ fn ps_script(l: &Launch) -> String {
 #[cfg(windows)]
 fn write_ps(ps: &str) -> Result<PathBuf, String> {
     let script = script_path("ps1")?;
-    // UTF-8 с BOM — иначе Windows PowerShell 5 читает кириллицу как ANSI
+    // UTF-8 with BOM, otherwise Windows PowerShell 5 reads non-ASCII text as ANSI
     let mut bytes = vec![0xEF, 0xBB, 0xBF];
     bytes.extend_from_slice(ps.as_bytes());
     fs::write(&script, bytes).map_err(|e| e.to_string())?;
@@ -156,7 +156,7 @@ fn open_windows(l: Launch) -> Result<(), String> {
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Не удалось открыть терминал: {e}"))
+        .map_err(|e| format!("Couldn't open the terminal: {e}"))
 }
 
 #[cfg(windows)]
@@ -181,7 +181,7 @@ fn sh_quote(s: &str) -> String {
 
 #[cfg(unix)]
 fn unix_script(l: &Launch) -> Result<PathBuf, String> {
-    let mut sh = String::from("# создано ccdeck\n");
+    let mut sh = String::from("# created by ccdeck\n");
     for v in HOST_VARS {
         sh.push_str(&format!("unset {v}\n"));
     }
@@ -212,7 +212,7 @@ fn unix_script(l: &Launch) -> Result<PathBuf, String> {
 #[cfg(target_os = "macos")]
 fn open_macos(l: Launch) -> Result<(), String> {
     let script = unix_script(&l)?;
-    // source — чтобы скрипт выполнился в обычном интерактивном шелле (PATH, алиасы)
+    // source it so the script runs in a normal interactive shell (PATH, aliases)
     let cmd = format!("source {}", sh_quote(&script.to_string_lossy()));
     let apple = cmd.replace('\\', "\\\\").replace('"', "\\\"");
     let osa = format!("tell application \"Terminal\"\n activate\n do script \"{apple}\"\nend tell");
@@ -221,7 +221,7 @@ fn open_macos(l: Launch) -> Result<(), String> {
         .arg(osa)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Не удалось открыть терминал: {e}"))
+        .map_err(|e| format!("Couldn't open the terminal: {e}"))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -242,10 +242,10 @@ fn open_linux(l: Launch) -> Result<(), String> {
             return Ok(());
         }
     }
-    Err("Не найден терминал (x-terminal-emulator, gnome-terminal, konsole, xterm)".into())
+    Err("No terminal found (x-terminal-emulator, gnome-terminal, konsole, xterm)".into())
 }
 
-/// Открыть папку в проводнике / Finder.
+/// Open a folder in Explorer / Finder.
 pub fn reveal(path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     let mut c = Command::new("explorer.exe");
@@ -260,8 +260,8 @@ pub fn reveal(path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// Скрипт должен перейти в папку с кириллицей/пробелами/апострофом,
-    /// выставить CLAUDE_CONFIG_DIR, снять переменные хост-сессии и вызвать claude.
+    /// The script must cd into a folder with Cyrillic/spaces/an apostrophe,
+    /// set CLAUDE_CONFIG_DIR, unset the host-session variables and run claude.
     #[test]
     fn ps_script_runs_with_unicode_paths() {
         let cwd = std::env::temp_dir().join("ccdeck тест 'кв' папка");
@@ -286,13 +286,13 @@ mod tests {
             .env("CLAUDECODE", "1")
             .output()
             .unwrap();
-        // вывод консоли PowerShell 5 в OEM-кодировке, сравниваем только ASCII-части
+        // PowerShell 5 console output is in the OEM code page, so compare only the ASCII parts
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         println!("{text}\n{}", String::from_utf8_lossy(&out.stderr));
-        assert!(text.contains("Claude Code"), "claude не запустился");
-        assert!(text.contains(r"CFG=C:\Users\x y\.claude-"), "нет CLAUDE_CONFIG_DIR");
-        assert!(text.contains("ccdeck "), "не перешли в папку проекта");
-        assert!(text.contains("HOST=\r") || text.contains("HOST=\n"), "CLAUDECODE не снят");
+        assert!(text.contains("Claude Code"), "claude didn't start");
+        assert!(text.contains(r"CFG=C:\Users\x y\.claude-"), "CLAUDE_CONFIG_DIR missing");
+        assert!(text.contains("ccdeck "), "didn't cd into the project folder");
+        assert!(text.contains("HOST=\r") || text.contains("HOST=\n"), "CLAUDECODE not unset");
         let _ = fs::remove_file(script);
         let _ = fs::remove_dir(&cwd);
     }

@@ -1,5 +1,5 @@
-//! Аккаунты: у каждого свой CLAUDE_CONFIG_DIR (логин), а история, проекты,
-//! память и настройки общие — ссылки на основной ~/.claude.
+//! Accounts: each has its own CLAUDE_CONFIG_DIR (sign-in), while history, projects,
+//! memory and settings are shared — links to the default ~/.claude.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 pub struct Account {
     pub id: String,
     pub name: String,
-    /// None — стандартный конфиг (~/.claude), CLAUDE_CONFIG_DIR не задаётся.
+    /// None — the standard config (~/.claude); CLAUDE_CONFIG_DIR isn't set.
     pub dir: Option<String>,
     pub color: String,
 }
@@ -19,21 +19,21 @@ pub struct Account {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Config {
     pub accounts: Vec<Account>,
-    /// sessionId -> accountId, под каким аккаунтом сессию открывали последний раз
+    /// sessionId -> accountId: the account the session was last opened under
     #[serde(default)]
     pub last_used: HashMap<String, String>,
-    /// нормализованный путь проекта -> accountId (действует и на вложенные папки)
+    /// normalized project path -> accountId (applies to subfolders too)
     #[serde(default)]
     pub bindings: HashMap<String, String>,
-    /// аккаунт для проектов без привязки (None — основной)
+    /// account for projects with no account assigned (None — the default account)
     #[serde(default)]
     pub default_account: Option<String>,
-    /// sessionId -> accountId: аккаунт, выбранный для отдельного чата
+    /// sessionId -> accountId: the account chosen for an individual chat
     #[serde(default)]
     pub chat_bindings: HashMap<String, String>,
 }
 
-/// Почему выбран аккаунт.
+/// Why an account was chosen.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
@@ -42,7 +42,7 @@ pub enum Source {
     Default,
 }
 
-/// Путь для сравнения: прямые слэши, без хвостового слэша, на Windows — без учёта регистра.
+/// Path for comparison: forward slashes, no trailing slash, case-insensitive on Windows.
 pub fn norm_path(p: &str) -> String {
     let s = p.trim().replace('\\', "/");
     let s = s.strip_prefix("//?/").unwrap_or(&s).to_string();
@@ -63,7 +63,7 @@ impl Config {
             .unwrap_or(&self.accounts[0])
     }
 
-    /// Привязка, действующая для пути: самая длинная совпадающая папка.
+    /// The assignment that applies to a path: the longest matching folder.
     pub fn binding_for(&self, path: &str) -> Option<(&str, &Account)> {
         let p = norm_path(path);
         self.bindings
@@ -79,7 +79,7 @@ impl Config {
             .unwrap_or_else(|| self.default_acc())
     }
 
-    /// Аккаунт для чата: выбранный для чата → проекта → по умолчанию.
+    /// Account for a chat: the one chosen for the chat → for the project → the default.
     pub fn account_for(&self, path: &str, session: Option<&str>) -> (&Account, Source) {
         if let Some(a) = session.and_then(|s| self.chat_bindings.get(s)).and_then(|id| self.find(id)) {
             return (a, Source::Chat);
@@ -98,7 +98,7 @@ impl Config {
         if cfg.accounts.is_empty() {
             cfg.accounts.push(Account {
                 id: "main".into(),
-                name: "Основной".into(),
+                name: "Default".into(),
                 dir: None,
                 color: "#d97757".into(),
             });
@@ -136,7 +136,7 @@ impl Account {
             None => default_claude_dir(),
         }
     }
-    /// Где лежит .claude.json: без CLAUDE_CONFIG_DIR — в домашней папке, иначе внутри конфига.
+    /// Where .claude.json lives: without CLAUDE_CONFIG_DIR — in the home folder, otherwise inside the config.
     pub fn json_path(&self) -> PathBuf {
         match &self.dir {
             Some(d) => PathBuf::from(d).join(".claude.json"),
@@ -152,7 +152,7 @@ pub struct Usage {
     pub seven_day: Option<f64>,
     pub seven_day_resets: Option<String>,
     pub fetched_ms: Option<u64>,
-    /// true — получено с сервера сейчас, false — из кэша Claude Code
+    /// true — fetched from the server just now, false — from the Claude Code cache
     #[serde(default)]
     pub live: bool,
 }
@@ -171,12 +171,12 @@ pub struct AccountStatus {
     pub org: Option<String>,
     pub plan: Option<String>,
     pub usage: Option<Usage>,
-    /// id аккаунта Anthropic — чтобы заметить, что в двух конфигах вход в один и тот же аккаунт
+    /// Anthropic account id — to notice when two configs are signed in to the same account
     pub account_uuid: Option<String>,
     pub org_uuid: Option<String>,
-    /// почта и организация подтверждены по токену входа (а не взяты из общего .claude.json)
+    /// email and organization verified with the sign-in token (not taken from the shared .claude.json)
     pub verified: bool,
-    /// какие общие папки реально ссылаются на основной конфиг
+    /// which shared folders actually link to the default config
     pub shared_ok: bool,
 }
 
@@ -193,12 +193,12 @@ pub fn status(acc: &Account) -> AccountStatus {
     let json = read_json(&acc.json_path());
     let oauth = json.as_ref().and_then(|j| j.get("oauthAccount")).cloned();
     let creds_file = cfg_dir.join(".credentials.json").exists();
-    // На macOS токены лежат в Keychain, файла нет — судим по oauthAccount.
+    // On macOS the tokens live in the Keychain and there's no file — go by oauthAccount.
     let logged_in = oauth.is_some() && (cfg!(target_os = "macos") || creds_file);
 
     let usage = json.as_ref().and_then(|j| {
         let u = j.get("cachedUsageUtilization")?;
-        // кэш должен относиться к этому же аккаунту
+        // the cache must belong to this same account
         let acc_uuid = oauth.as_ref().and_then(|o| s(o, "accountUuid"));
         if acc_uuid.is_some() && s(u, "accountUuid") != acc_uuid {
             return None;
@@ -235,7 +235,7 @@ pub fn status(acc: &Account) -> AccountStatus {
     }
 }
 
-/// Папки, общие для всех аккаунтов (ссылки на основной ~/.claude).
+/// Folders shared by all accounts (links to the default ~/.claude).
 const SHARED_DIRS: &[&str] = &[
     "projects",
     "file-history",
@@ -248,11 +248,11 @@ const SHARED_DIRS: &[&str] = &[
     "output-styles",
     "ide",
 ];
-/// Файлы, общие для всех аккаунтов.
+/// Files shared by all accounts.
 const SHARED_FILES: &[&str] = &["settings.json", "CLAUDE.md", "keybindings.json"];
 
-/// Ключи .claude.json, которые переносим во второй аккаунт (без логина и кэшей аккаунта):
-/// доверенные папки, MCP-серверы, флаги онбординга.
+/// .claude.json keys carried over to a second account (without the sign-in or account caches):
+/// trusted folders, MCP servers, onboarding flags.
 const SEED_KEYS: &[&str] = &[
     "projects",
     "mcpServers",
@@ -276,7 +276,7 @@ fn link_dir(target: &Path, link: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Возвращает способ, которым удалось связать файл.
+/// Returns the method that succeeded in linking the file.
 fn link_file(target: &Path, link: &Path) -> std::io::Result<&'static str> {
     #[cfg(windows)]
     {
@@ -286,7 +286,7 @@ fn link_file(target: &Path, link: &Path) -> std::io::Result<&'static str> {
         if fs::hard_link(target, link).is_ok() {
             return Ok("hardlink");
         }
-        fs::copy(target, link).map(|_| "копия")
+        fs::copy(target, link).map(|_| "copy")
     }
     #[cfg(unix)]
     {
@@ -294,15 +294,15 @@ fn link_file(target: &Path, link: &Path) -> std::io::Result<&'static str> {
     }
 }
 
-/// Готовит папку второго аккаунта: ссылки на общие данные + .claude.json без логина.
+/// Prepares a second account's folder: links to shared data + .claude.json without the sign-in.
 pub fn prepare_dir(dir: &Path) -> Result<Vec<String>, String> {
     let main = default_claude_dir();
     let main_c = fs::canonicalize(&main).unwrap_or(main.clone());
     let dir_c = fs::canonicalize(dir).unwrap_or(dir.to_path_buf());
     if dir_c == main_c {
-        return Err("Это основной конфиг ~/.claude — выберите другую папку".into());
+        return Err("This is the default ~/.claude config — choose another folder".into());
     }
-    fs::create_dir_all(dir).map_err(|e| format!("Не удалось создать {}: {e}", dir.display()))?;
+    fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
     let mut report = vec![];
 
     for name in SHARED_DIRS {
@@ -315,14 +315,14 @@ pub fn prepare_dir(dir: &Path) -> Result<Vec<String>, String> {
         if fs::symlink_metadata(&link).is_ok() {
             let same = fs::canonicalize(&link).ok() == fs::canonicalize(&target).ok();
             report.push(if same {
-                format!("✓ {name}: уже общий")
+                format!("✓ {name}: already shared")
             } else {
-                format!("⚠ {name}: уже есть своя папка, не трогаю")
+                format!("⚠ {name}: has its own folder already, leaving it as is")
             });
             continue;
         }
         match link_dir(&target, &link) {
-            Ok(()) => report.push(format!("✓ {name}: общий")),
+            Ok(()) => report.push(format!("✓ {name}: shared")),
             Err(e) => report.push(format!("⚠ {name}: {e}")),
         }
     }
@@ -334,11 +334,11 @@ pub fn prepare_dir(dir: &Path) -> Result<Vec<String>, String> {
         }
         let link = dir.join(name);
         if fs::symlink_metadata(&link).is_ok() {
-            report.push(format!("• {name}: уже есть, не трогаю"));
+            report.push(format!("• {name}: already exists, leaving it as is"));
             continue;
         }
         match link_file(&target, &link) {
-            Ok(how) => report.push(format!("✓ {name}: общий ({how})")),
+            Ok(how) => report.push(format!("✓ {name}: shared ({how})")),
             Err(e) => report.push(format!("⚠ {name}: {e}")),
         }
     }
@@ -363,10 +363,10 @@ pub fn prepare_dir(dir: &Path) -> Result<Vec<String>, String> {
         )
         .map_err(|e| e.to_string())?;
         report.push(format!(
-            "✓ .claude.json: перенесены доверенные папки ({n}) и MCP-серверы, без логина"
+            "✓ .claude.json: copied trusted folders ({n}) and MCP servers, without the sign-in"
         ));
     } else {
-        report.push("• .claude.json: уже есть, не трогаю".into());
+        report.push("• .claude.json: already exists, leaving it as is".into());
     }
     Ok(report)
 }
@@ -389,7 +389,7 @@ mod tests {
         assert!(target.join("b.txt").exists());
         assert_eq!(fs::canonicalize(&link).unwrap(), fs::canonicalize(&target).unwrap());
 
-        // удаление ссылки не должно трогать содержимое цели
+        // removing the link must not touch the target's contents
         #[cfg(windows)]
         fs::remove_dir(&link).unwrap();
         #[cfg(unix)]

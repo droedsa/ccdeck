@@ -1,6 +1,6 @@
-//! Чтение сессий из <config>/projects/<папка-проекта>/<uuid>.jsonl.
-//! Файлы бывают по сотни МБ, поэтому читаем только начало (cwd, первый запрос)
-//! и хвост (название, последний запрос), а результат кэшируем по mtime+size.
+//! Reads sessions from <config>/projects/<project-folder>/<uuid>.jsonl.
+//! Files can be hundreds of MB, so only the start (cwd, first prompt)
+//! and the tail (title, last prompt) are read, and the result is cached by mtime+size.
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -21,8 +21,8 @@ pub struct SessionInfo {
     pub last_prompt: Option<String>,
     pub git_branch: Option<String>,
     pub entrypoint: Option<String>,
-    /// Под каким аккаунтом идёт чат, если клиент это записал (приложение Claude пишет
-    /// почту и организацию в файл чата). Берётся последнее значение.
+    /// Which account the chat runs under, if the client recorded it (the Claude app writes
+    /// the email and organization to the chat file). The last value wins.
     #[serde(default)]
     pub account_email: Option<String>,
     #[serde(default)]
@@ -85,7 +85,7 @@ fn clip(s: &str) -> String {
     }
 }
 
-/// Текст настоящего запроса пользователя (не служебные вставки и не tool_result).
+/// Text of a real user prompt (not system insertions and not tool_result).
 fn user_text(v: &Value) -> Option<String> {
     if v.get("isMeta").and_then(|x| x.as_bool()) == Some(true)
         || v.get("isSidechain").and_then(|x| x.as_bool()) == Some(true)
@@ -113,8 +113,8 @@ fn user_text(v: &Value) -> Option<String> {
     })
 }
 
-/// Убирает служебные блоки <system-reminder>…</system-reminder>, которые клиент
-/// подмешивает в сообщение пользователя.
+/// Strips the <system-reminder>…</system-reminder> blocks that the client
+/// injects into the user's message.
 fn strip_reminders(s: &str) -> String {
     const OPEN: &str = "<system-reminder>";
     const CLOSE: &str = "</system-reminder>";
@@ -164,7 +164,7 @@ fn parse(path: &Path, md: &fs::Metadata) -> SessionInfo {
     };
     let Ok(f) = File::open(path) else { return info };
 
-    // --- начало файла
+    // --- start of the file
     let mut reader = BufReader::new(f.take(HEAD_LIMIT));
     let mut line = String::new();
     let mut n = 0usize;
@@ -203,7 +203,7 @@ fn parse(path: &Path, md: &fs::Metadata) -> SessionInfo {
         }
     }
 
-    // --- хвост файла: последнее название и последний запрос
+    // --- tail of the file: last title and last prompt
     if let Ok(mut f) = File::open(path) {
         let len = md.len();
         let start = len.saturating_sub(TAIL_BYTES);
@@ -213,7 +213,7 @@ fn parse(path: &Path, md: &fs::Metadata) -> SessionInfo {
             let text = String::from_utf8_lossy(&buf);
             let mut lines: Vec<&str> = text.split('\n').collect();
             if start > 0 && !lines.is_empty() {
-                lines.remove(0); // обрезанная строка
+                lines.remove(0); // truncated line
             }
             let mut got_title = false;
             let mut got_last = false;
@@ -221,7 +221,7 @@ fn parse(path: &Path, md: &fs::Metadata) -> SessionInfo {
             let mut got_org = false;
             let mut got_email = false;
             for l in lines.iter().rev() {
-                // самые свежие отметки аккаунта (он мог смениться посреди чата)
+                // the latest account markers (the account may have changed mid-chat)
                 if !got_org || !got_email {
                     let (o, e) = account_marker(l, &mut info, true);
                     got_org |= o;
@@ -258,8 +258,8 @@ fn parse(path: &Path, md: &fs::Metadata) -> SessionInfo {
     info
 }
 
-/// Отметки аккаунта в строке чата: `credential_org` (организация) и `session_context`
-/// (почта). overwrite=false — только если ещё не известно. Возвращает (нашли org, нашли почту).
+/// Account markers in a chat line: `credential_org` (organization) and `session_context`
+/// (email). overwrite=false — only if not known yet. Returns (found org, found email).
 fn account_marker(line: &str, info: &mut SessionInfo, overwrite: bool) -> (bool, bool) {
     let is_org = line.contains("\"type\":\"credential_org\"");
     let is_ctx = line.contains("\"type\":\"session_context\"");
@@ -296,7 +296,7 @@ fn extract_email(text: &str) -> Option<String> {
         .map(String::from)
 }
 
-/// Все папки projects/ всех аккаунтов без дублей (у общих они одинаковые).
+/// All projects/ folders of all accounts, without duplicates (shared ones are the same).
 pub fn projects_roots(config_dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut out = vec![];
@@ -311,7 +311,7 @@ pub fn projects_roots(config_dirs: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-/// Убирает префикс \?\ , который canonicalize добавляет на Windows.
+/// Strips the \?\ prefix that canonicalize adds on Windows.
 pub fn plain_path(p: PathBuf) -> PathBuf {
     let s = p.to_string_lossy();
     match s.strip_prefix(r"\\?\") {
@@ -393,7 +393,7 @@ pub fn list(cache: &mut Cache, roots: &[PathBuf]) -> Vec<SessionInfo> {
     out
 }
 
-/// Полнотекстовый поиск по сообщениям (user/assistant). Возвращает id сессий.
+/// Full-text search over messages (user/assistant). Returns session ids.
 pub fn search(cache: &Cache, query: &str) -> Vec<String> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
@@ -427,7 +427,7 @@ pub fn search(cache: &Cache, query: &str) -> Vec<String> {
         .collect()
 }
 
-/// Перемещает файл сессии и её служебную папку (сабагенты и т.п.) в корзину ОС.
+/// Moves a session file and its auxiliary folder (subagents etc.) to the OS trash.
 pub fn trash_session(info: &SessionInfo) -> Result<(), String> {
     let file = PathBuf::from(&info.file);
     let mut items = vec![file.clone()];
@@ -450,7 +450,7 @@ pub struct Running {
     pub entrypoint: Option<String>,
 }
 
-/// Запущенные сейчас сессии: <config>/sessions/<pid>.json + проверка, что процесс жив.
+/// Currently running sessions: <config>/sessions/<pid>.json + a check that the process is alive.
 pub fn running(accounts: &[(String, PathBuf)]) -> Vec<Running> {
     use sysinfo::{Pid, ProcessesToUpdate, System};
     let mut found = vec![];
@@ -515,7 +515,7 @@ mod tests {
         assert_eq!(extract_email("no email here"), None);
     }
 
-    /// Этот самый чат (если он есть на машине): аккаунт должен определиться.
+    /// This very chat (if it's on this machine): its account must be detected.
     #[test]
     fn this_chat_account() {
         let root = crate::accounts::default_claude_dir().join("projects");
