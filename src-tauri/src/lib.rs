@@ -1,5 +1,6 @@
 mod accounts;
 mod cli;
+mod editors;
 mod launch;
 mod memcmd;
 mod memsync;
@@ -610,6 +611,32 @@ fn open_project(folder: String) -> Result<String, String> {
     Ok(ed.name)
 }
 
+/// Установленные редакторы (VS Code, Zed, JetBrains…).
+#[tauri::command]
+async fn list_editors() -> Result<Vec<editors::EditorApp>, String> {
+    tauri::async_runtime::spawn_blocking(editors::detect).await.map_err(|e| e.to_string())
+}
+
+/// Открыть проект в выбранном редакторе. Для VS Code аккаунт выбирает обёртка,
+/// остальным редакторам передаём CLAUDE_CONFIG_DIR аккаунта проекта.
+#[tauri::command]
+async fn open_in_editor(state: State<'_, AppState>, editor_id: String, folder: String) -> Result<editors::EditorApp, String> {
+    let path = PathBuf::from(&folder);
+    if !path.is_dir() {
+        return Err(format!("Папка проекта не найдена: {folder}"));
+    }
+    let list = tauri::async_runtime::spawn_blocking(editors::detect).await.map_err(|e| e.to_string())?;
+    let app = list.into_iter().find(|e| e.id == editor_id).ok_or("Редактор не найден — возможно, его удалили")?;
+    if app.kind == "vscode" {
+        vscode::open_folder(&app.name, &path)?;
+    } else {
+        let acc = state.cfg().account_for_path(&folder).clone();
+        let dir = acc.config_dir();
+        editors::open(&app, &path, Some(acc.dir.as_ref().map(|_| dir.as_path())))?;
+    }
+    Ok(app)
+}
+
 #[tauri::command]
 fn open_chat(app: AppHandle, folder: String, session_id: Option<String>, editor: Option<String>) -> Result<(), String> {
     open_chat_impl(&app, folder, session_id, editor)
@@ -819,6 +846,8 @@ pub fn run() {
             disconnect_editors,
             open_chat,
             open_project,
+            list_editors,
+            open_in_editor,
             app_version,
             check_update,
             install_update,
@@ -846,6 +875,15 @@ pub fn run() {
                 let _ = wrap::ensure_installed();
             }
             memcmd::start_background(app.handle().clone());
+            // у дополнительных аккаунтов досоздаём недостающие общие папки (например, ide) — существующее не трогается
+            {
+                let dirs: Vec<String> = app.state::<AppState>().cfg().accounts.iter().filter_map(|a| a.dir.clone()).collect();
+                std::thread::spawn(move || {
+                    for d in dirs {
+                        let _ = accounts::prepare_dir(Path::new(&d));
+                    }
+                });
+            }
             let menu = tray_menu(app.handle())?;
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())

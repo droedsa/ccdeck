@@ -246,6 +246,7 @@ const SHARED_DIRS: &[&str] = &[
     "commands",
     "plugins",
     "output-styles",
+    "ide",
 ];
 /// Файлы, общие для всех аккаунтов.
 const SHARED_FILES: &[&str] = &["settings.json", "CLAUDE.md", "keybindings.json"];

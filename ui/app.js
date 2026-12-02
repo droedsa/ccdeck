@@ -280,7 +280,7 @@ function showHelp() {
      <ol class="steps">
        <li>Справа у каждого чата — метка <span class="chip-demo" style="--c:${d?.color}"><span class="dot"></span>${esc(d?.name || "")} · основной ▾</span>.
            В ней видно аккаунт и откуда он взялся. Нажмите на метку, чтобы сменить аккаунт чата или всего проекта.</li>
-       <li><b>«Открыть»</b> запускает чат в VS Code под этим аккаунтом. <b>«VS Code ▸»</b> у проекта слева открывает весь проект.</li>
+       <li><b>«Открыть»</b> запускает чат в VS Code под этим аккаунтом. Кнопка у проекта слева открывает весь проект в вашем редакторе (VS Code, Zed, WebStorm…).</li>
        <li><b>«+ Новый чат»</b> вверху (или «+ Чат» у аккаунта) — новый чат под выбранным аккаунтом: без проекта, в существующей папке или в новом проекте (CC Deck создаст папку).</li>
        <li><b>Упёрлись в лимит?</b> CC Deck сам предложит другой аккаунт. Уже открытую вкладку чата закройте — она работает под прежним аккаунтом.</li>
      </ol>
@@ -314,6 +314,34 @@ async function loadIntegration() {
   ]);
   st.integration = integ;
   st.claude = claude;
+  if (!st.apps) st.apps = await invoke("list_editors").catch(() => []);
+}
+
+/* ---------------------------------------------------------------- редакторы */
+/** Редактор по умолчанию для проектов: выбранный ранее, иначе VS Code, иначе первый найденный. */
+function defaultApp() {
+  const apps = st.apps || [];
+  return apps.find((a) => a.id === store.get("ccdeck-editor")) || apps.find((a) => a.kind === "vscode") || apps[0] || null;
+}
+const hasApps = () => (st.apps || []).length > 0;
+
+/** Меню выбора редактора; выбранный запоминается. */
+function editorMenu(x, y, then) {
+  const cur = defaultApp();
+  openMenu(
+    `<div class="menu-head">Открывать проекты в:</div>` +
+      (st.apps || []).map((a) => `<button role="menuitem" data-app="${a.id}">${esc(a.name)}
+        ${a.running ? `<span class="pct" title="Уже запущен">● запущен</span>` : ""}
+        ${cur && a.id === cur.id ? `<span class="check-mark" aria-label="выбран">✓</span>` : ""}</button>`).join("") +
+      `<div class="menu-note">Найдены на этом компьютере. В VS Code аккаунт выбирается для каждого чата; в остальных — аккаунт проекта при запуске редактора.</div>`,
+    x, y,
+    (b) => {
+      if (!b.dataset.app) return;
+      store.set("ccdeck-editor", b.dataset.app);
+      render();
+      then?.(b.dataset.app);
+    }
+  );
 }
 
 async function loadRuntime() {
@@ -972,16 +1000,23 @@ $("#new-chat").onclick = () => newChatDialog(st.project ? { folder: st.project }
 /** «VS Code ▸» у проекта: выбрать аккаунт (проект его запомнит) и открыть папку. */
 function openProjectMenu(path, x, y) {
   const { acc } = projectAccount(path);
+  const app = defaultApp();
   openMenu(
-    `<div class="menu-head">Открыть «${esc(baseName(path))}» в VS Code под:</div>${accItems("open", acc.id)}
+    `<div class="menu-head">Открыть «${esc(baseName(path))}» в ${esc(app?.name || "редакторе")} под:</div>${accItems("open", acc.id)}
+     ${(st.apps || []).length > 1 ? `<hr><button role="menuitem" data-switch-app>Другой редактор: ${esc(app?.name || "")} ▸</button>` : ""}
      <div class="menu-note">Проект запомнит этот аккаунт — новые чаты тоже пойдут под ним. Все прежние чаты останутся.</div>`,
     x, y,
-    async (b) => { if (b.dataset.acc) await openProject(path, b.dataset.acc); }
+    async (b) => {
+      if (b.dataset.switchApp != null) return editorMenu(x, y, () => openProjectMenu(path, x, y));
+      if (b.dataset.acc) await openProject(path, b.dataset.acc);
+    }
   );
 }
 
-async function openProject(path, accId) {
-  if (!(await ensureConnected())) return;
+async function openProject(path, accId, appId = null) {
+  const app = (st.apps || []).find((a) => a.id === appId) || defaultApp();
+  if (!app) return toast("Не найден ни один редактор (VS Code, Zed, WebStorm…)", true);
+  if (app.kind === "vscode" && !(await ensureConnected())) return;
   const changed = accId !== projectAccount(path).acc.id;
   if (changed) await setProjectAccount(path, accId);
   const acc = accById(accId);
@@ -990,9 +1025,12 @@ async function openProject(path, accId) {
     const s = st.sessions.find((x) => x.id === r.session_id);
     return s && normPath(s.cwd) === p && runAccount(r).acc?.id !== accId;
   }).length;
-  const ed = await call("open_project", { folder: path });
-  toast(`«${baseName(path)}» открыт в ${ed} под «${acc?.name}».${changed ? " Теперь это аккаунт проекта." : ""}`
-    + (stale ? ` Уже открытые вкладки чатов (${stale}) работают под прежним аккаунтом — закройте их и откройте заново.` : ""));
+  const opened = await call("open_in_editor", { editorId: app.id, folder: path });
+  const warn = opened.kind !== "vscode" && opened.running
+    ? ` ${opened.name} уже был запущен — Claude в нём работает под аккаунтом, с которым его открыли. Чтобы сменить, закройте ${opened.name} и откройте проект отсюда снова.`
+    : stale ? ` Уже открытые вкладки чатов (${stale}) работают под прежним аккаунтом — закройте их и откройте заново.` : "";
+  toast(`«${baseName(path)}» открыт в ${opened.name} под «${acc?.name}».${changed ? " Теперь это аккаунт проекта." : ""}${warn}`, !!(opened.kind !== "vscode" && opened.running));
+  st.apps = null; loadIntegration(); // обновить «запущен»
 }
 
 /* ================================================================== проекты */
@@ -1021,8 +1059,8 @@ function renderProjects() {
       <span class="pname" title="${esc(p.cwd)}">${esc(baseName(p.cwd))}</span>
       ${bound ? `<span class="pacc" title="Аккаунт проекта"><span class="dot" style="--c:${acc.color}"></span>${esc(acc.name)}</span>` : ""}
       <span class="n" aria-hidden="true">${p.n}</span>
-      ${p.exists && hasEditor() ? `<button class="proj-open" data-open-proj="${esc(p.cwd)}" aria-haspopup="menu"
-          title="Открыть проект в VS Code под выбранным аккаунтом">VS Code ▸</button>` : ""}</div>`;
+      ${p.exists && hasApps() ? `<button class="proj-open" data-open-proj="${esc(p.cwd)}" aria-haspopup="menu"
+          title="Открыть проект в ${esc(defaultApp()?.name || "редакторе")} под выбранным аккаунтом">${esc(defaultApp()?.name || "Открыть")} ▸</button>` : ""}</div>`;
   }).join("") || `<div class="muted small" style="padding:4px 8px">Проектов пока нет</div>`;
 }
 
@@ -1066,7 +1104,7 @@ function renderProjectBar() {
       ${chip(acc, bound ? "project" : "default", "data-projchip")}
       ${window.memoryBadge?.(st.project) || ""}
       <span class="spacer"></span>
-      ${ed ? `<button class="primary" data-openproj>Открыть проект в VS Code</button>` : ""}
+      ${hasApps() ? `<span class="split-btn"><button class="primary" data-openproj>Открыть в ${esc(defaultApp().name)}</button><button class="primary" data-appmenu aria-haspopup="menu" title="Выбрать редактор" aria-label="Выбрать редактор">▾</button></span>` : ""}
       <button data-newmenu>Новый чат…</button>
     </div>`;
 }
@@ -1079,6 +1117,7 @@ $("#project-bar").addEventListener("click", (e) => {
   else if (b.dataset.open != null) call("reveal", { path: st.project });
   else if (b.dataset.projchip != null) projectAccountMenu(st.project, r.left, r.bottom + 4);
   else if (b.dataset.openproj != null) openProject(st.project, projectAccount(st.project).acc.id);
+  else if (b.dataset.appmenu != null) { const path = st.project; editorMenu(r.left, r.bottom + 4, (id) => openProject(path, projectAccount(path).acc.id, id)); }
   else if (b.dataset.newmenu != null) newChatDialog({ folder: st.project });
 });
 
