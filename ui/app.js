@@ -350,6 +350,7 @@ function render() {
   renderProjects();
   renderProjectBar();
   renderList();
+  window.renderMemory?.();
 }
 
 /* ================================================================== аккаунты */
@@ -1061,6 +1062,7 @@ function renderProjectBar() {
     <div class="pb-row">
       <span class="muted">Аккаунт проекта:</span>
       ${chip(acc, bound ? "project" : "default", "data-projchip")}
+      ${window.memoryBadge?.(st.project) || ""}
       <span class="spacer"></span>
       ${ed ? `<button class="primary" data-openproj>Открыть проект в VS Code</button>` : ""}
       <button data-newmenu>Новый чат…</button>

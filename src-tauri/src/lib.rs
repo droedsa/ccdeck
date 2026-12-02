@@ -1,6 +1,8 @@
 mod accounts;
 mod cli;
 mod launch;
+mod memcmd;
+mod memsync;
 mod sessions;
 mod usage;
 mod vscode;
@@ -741,6 +743,11 @@ fn show_main(app: &AppHandle) {
 // ------------------------------------------------------------------ запуск
 
 /// `ccdeck --dump [query]` — аккаунты, сессии и т.п. в JSON (для отладки).
+/// `ccdeck --sync-memory`
+pub fn sync_memory_cli() -> i32 {
+    memcmd::cli_sync()
+}
+
 pub fn dump(query: Option<String>) {
     let cfg = Config::load(&wrap::app_dir().join("config.json"));
     let dirs: Vec<(String, PathBuf)> = cfg.accounts.iter().map(|a| (a.id.clone(), a.config_dir())).collect();
@@ -821,12 +828,24 @@ pub fn run() {
             home_dir,
             pick_folder,
             create_project,
+            memcmd::memory_status,
+            memcmd::memory_tools,
+            memcmd::memory_check,
+            memcmd::memory_create_repo,
+            memcmd::memory_connect,
+            memcmd::memory_disconnect,
+            memcmd::memory_sync,
+            memcmd::memory_set_project,
+            memcmd::memory_map,
+            memcmd::memory_resolve,
+            memcmd::memory_set_auto,
         ])
         .setup(|app| {
             // если обёртка уже подключена — держим её копию актуальной версии
             if vscode::editors().iter().any(|e| e.wrapper.is_some()) {
                 let _ = wrap::ensure_installed();
             }
+            memcmd::start_background(app.handle().clone());
             let menu = tray_menu(app.handle())?;
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())

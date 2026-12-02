@@ -9,6 +9,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("--dump") => ccdeck_lib::dump(args.get(2).cloned()),
+        Some("--sync-memory") => std::process::exit(ccdeck_lib::sync_memory_cli()),
         Some("--wrap") => {
             // отладка: ccdeck --wrap <claude> <args…>
             ccdeck_lib::wrap::main_from(args[2..].to_vec())
