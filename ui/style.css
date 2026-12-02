@@ -559,3 +559,24 @@ button { transition-property: background-color, border-color, color, box-shadow,
 .row .go { color: var(--go-text, var(--accent-strong)); }
 @media (prefers-color-scheme: dark) { :root { --go-text: #ec9a7c; } }
 .row:hover .go, .row.sel .go { color: #fff; }
+
+/* ================================================================ руководство */
+.modal .card.guide-card { width: min(860px, 100%); padding: 0; overflow: hidden; }
+.guide { display: grid; grid-template-columns: 210px 1fr; height: min(620px, 86vh); }
+.g-nav { background: var(--side); border-right: 1px solid var(--line); padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; }
+.g-title { font-weight: 650; font-size: 15px; padding: 0 8px 10px; }
+.g-tab { text-align: left; border: none; background: none; border-radius: 7px; padding: 6px 10px; min-height: 32px; white-space: normal; font-size: 13px; color: var(--text); }
+.g-tab:hover { background: var(--hover); }
+.g-tab.on { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); font-weight: 600; }
+.g-ver { margin-top: auto; padding: 8px; }
+.g-body { padding: 20px 24px; overflow-y: auto; }
+.g-body p { color: var(--text); line-height: 1.55; }
+.g-body .note { color: var(--text); }
+.g-list { margin: 8px 0 12px; padding-left: 18px; line-height: 1.55; }
+.g-list li { margin-bottom: 7px; }
+.g-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0 12px; }
+.g-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--line-strong); }
+.g-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.45; }
+.faq dt { font-weight: 600; margin-top: 12px; }
+.faq dd { margin: 4px 0 0; color: var(--text); line-height: 1.5; }
+@media (max-width: 640px) { .guide { grid-template-columns: 1fr; } .g-nav { display: none; } }

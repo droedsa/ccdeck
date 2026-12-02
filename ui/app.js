@@ -269,36 +269,9 @@ document.addEventListener("keydown", (e) => {
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 });
 
-function showHelp() {
+function showHelp(section) {
   store.set("ccdeck-help-seen", "1");
-  const d = defAcc();
-  modal(
-    `<h3>Как это работает</h3>
-     <p><b>Чаты общие для всех аккаунтов.</b> Любой чат можно продолжить под любым аккаунтом с того же места.</p>
-     <p style="margin-bottom:2px"><b>Под каким аккаунтом откроется чат</b> — берётся первый, где он выбран:</p>
-     <div class="chain"><span class="step">Чат</span><span class="arrow">→</span><span class="step">Проект</span><span class="arrow">→</span><span class="step">Основной: ${esc(d?.name || "")}</span></div>
-     <ol class="steps">
-       <li>Справа у каждого чата — метка <span class="chip-demo" style="--c:${d?.color}"><span class="dot"></span>${esc(d?.name || "")} · основной ▾</span>.
-           В ней видно аккаунт и откуда он взялся. Нажмите на метку, чтобы сменить аккаунт чата или всего проекта.</li>
-       <li><b>«Открыть»</b> запускает чат в VS Code под этим аккаунтом. Кнопка у проекта слева открывает весь проект в вашем редакторе (VS Code, Zed, WebStorm…).</li>
-       <li><b>«+ Новый чат»</b> вверху (или «+ Чат» у аккаунта) — новый чат под выбранным аккаунтом: без проекта, в существующей папке или в новом проекте (CC Deck создаст папку).</li>
-       <li><b>Упёрлись в лимит?</b> CC Deck сам предложит другой аккаунт. Уже открытую вкладку чата закройте — она работает под прежним аккаунтом.</li>
-     </ol>
-     <p style="margin-bottom:2px"><b>Клавиши</b></p>
-     <div class="keys">
-       <kbd>/</kbd><span>поиск</span>
-       <kbd>N</kbd><span>новый чат или новый проект</span>
-       <kbd>↑ ↓</kbd><span>выбрать чат (или <kbd>j</kbd> <kbd>k</kbd>)</span>
-       <kbd>Enter</kbd><span>открыть в VS Code</span>
-       <kbd>Shift+Enter</kbd><span>открыть в терминале</span>
-       <kbd>Ctrl+Enter</kbd><span>в поиске — искать в тексте переписки</span>
-       <kbd>Esc</kbd><span>сбросить поиск / закрыть проект</span>
-       <kbd>F5</kbd><span>обновить всё</span>
-     </div>
-     <p class="small">Версия ${esc(st.version)}. Номер версии слева вверху — проверка обновлений.</p>
-     <div class="buttons"><button data-x class="primary">Понятно</button></div>`,
-    (card, close) => (card.querySelector("[data-x]").onclick = close)
-  );
+  openGuide(typeof section === "string" ? section : undefined);
 }
 $("#help").onclick = showHelp;
 
