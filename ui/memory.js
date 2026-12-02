@@ -22,26 +22,24 @@ function renderMemory() {
   const s = mem.status;
   if (!s) { el.innerHTML = ""; return; }
   if (!s.connected) {
-    el.innerHTML = `<div class="mem-card">
-      <div class="mem-line"><b>Память проектов</b></div>
-      <div class="mem-sub">Одна и та же память Claude на всех ваших компьютерах.</div>
-      <button class="primary wide" id="mem-connect" style="margin-top:8px">Подключить синхронизацию</button>
-    </div>`;
+    el.innerHTML = `<div class="svc-row" title="Одна и та же память Claude на всех ваших компьютерах">
+      <span class="svc-ic" aria-hidden="true">☁</span>
+      <span class="svc-main"><b>Память</b><span class="svc-sub">на всех компьютерах</span></span>
+      <button class="svc-btn" id="mem-connect">Подключить</button></div>`;
     return;
   }
   const on = s.projects.filter((p) => p.enabled).length;
   const unmapped = s.projects.filter((p) => p.state === "remote-only").length;
-  const line = s.syncing || mem.busy ? `<span class="spin" aria-hidden="true">⟳</span> синхронизирую…`
-    : s.last_error ? `<span class="warn">${esc(s.last_error)}</span>`
-    : s.last_sync_ms ? `синхронизировано ${esc(ago(s.last_sync_ms))}` : "ещё не синхронизировалась";
-  el.innerHTML = `<div class="mem-card">
-    <div class="mem-line"><b>Память проектов</b><span class="muted small">${on} ${plural(on, "проект", "проекта", "проектов")}</span>
-      <button class="icon-btn" id="mem-sync" title="Синхронизировать сейчас" aria-label="Синхронизировать память сейчас">⟳</button>
-      <button class="icon-btn" id="mem-open" title="Настройки синхронизации памяти" aria-label="Настройки синхронизации памяти">⚙</button></div>
-    <div class="mem-sub">${line}</div>
+  const busy = s.syncing || mem.busy;
+  const when = busy ? "синхронизирую…" : s.last_sync_ms ? ago(s.last_sync_ms) : "ещё не было";
+  el.innerHTML = `<div class="svc-row" title="Синхронизация памяти проектов между компьютерами">
+      <span class="svc-ic ${s.last_error ? "warn" : s.conflicts.length ? "warn" : "ok"}" aria-hidden="true">${busy ? `<span class="spin">⟳</span>` : "☁"}</span>
+      <span class="svc-main"><b>Память</b><span class="svc-sub">${on} ${plural(on, "проект", "проекта", "проектов")} · ${esc(when)}</span></span>
+      <button class="icon-btn" id="mem-sync" title="Синхронизировать сейчас" aria-label="Синхронизировать память сейчас" ${busy ? "disabled" : ""}>⟳</button>
+      <button class="icon-btn" id="mem-open" title="Проекты и настройки синхронизации" aria-label="Проекты и настройки синхронизации памяти">⚙</button></div>
+    ${s.last_error && !busy ? `<div class="svc-note warn">${esc(s.last_error)}</div>` : ""}
     ${s.conflicts.length ? `<button class="mem-alert" id="mem-conflicts">⚠ ${s.conflicts.length} ${plural(s.conflicts.length, "конфликт", "конфликта", "конфликтов")} — разобрать</button>` : ""}
-    ${unmapped ? `<button class="mem-alert" id="mem-open2">? ${unmapped} ${plural(unmapped, "проект", "проекта", "проектов")} с другого компьютера — сопоставить</button>` : ""}
-  </div>`;
+    ${unmapped ? `<button class="mem-alert" id="mem-open2">${unmapped} ${plural(unmapped, "проект", "проекта", "проектов")} с другого компьютера — сопоставить</button>` : ""}`;
 }
 
 function plural(n, one, few, many) {

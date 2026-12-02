@@ -368,7 +368,7 @@ function usageFoot(a) {
   const u = a.usage;
   const busy = usageBusy.has(a.id);
   const btn = `<button class="link" data-usage="${a.id}" title="Узнать актуальные лимиты у Anthropic">${busy ? "проверяю…" : "⟳ обновить"}</button>`;
-  if (!u?.fetched_ms) return `<div class="meter-foot"><span class="age">лимиты появятся после первой проверки</span>${btn}</div>`;
+  if (!u?.fetched_ms) return `<div class="meter-foot"><span class="age">нет данных о лимитах</span>${btn.replace("⟳ обновить", "⟳ проверить")}</div>`;
   const old = Date.now() - u.fetched_ms > 3600e3;
   const when = new Date(u.fetched_ms).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   return `<div class="meter-foot ${old ? "old" : ""}" title="${u.live ? "Данные с сервера Anthropic" : "Данные из кэша Claude Code"}">
@@ -567,9 +567,11 @@ $("#add-account").onclick = addAccount;
 function renderVscodeStatus() {
   const el = $("#vscode-status");
   if (!connected()) { el.innerHTML = ""; return; }
-  el.innerHTML = `<div class="vs-line"><span class="ok">✓</span> VS Code: аккаунт выбирается по чату и проекту
-      <button class="link" id="vs-disconnect">отключить</button></div>`
-    + (st.claude.source === "vscode" ? `<div class="vs-line" title="${esc(st.claude.path || "")}">Claude Code: из расширения VS Code</div>` : "");
+  const fromExt = st.claude.source === "vscode" ? " Claude Code запускается из расширения VS Code." : "";
+  el.innerHTML = `<div class="svc-row" title="Чаты в VS Code открываются под аккаунтом, выбранным для чата или проекта.${fromExt}">
+      <span class="svc-ic ok" aria-hidden="true">✓</span>
+      <span class="svc-main"><b>VS Code</b><span class="svc-sub">подключён</span></span>
+      <button class="link" id="vs-disconnect">отключить</button></div>`;
 }
 
 /** Шаги первого запуска: что уже сделано и что дальше. */
